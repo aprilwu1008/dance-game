@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NEUTRAL, skeleton } from '../js/moves.js';
+import { NEUTRAL } from '../js/moves.js';
 import { placeHands } from '../js/figure.js';
+import { bodyAt } from '../js/idol-motion.js';
 import { KEYS, PARTS, VIDEO_END, VIDEO_PASS, demoHands, demoPose, fillPose } from '../js/idol.js';
 import { Judge, average, advice, limbAngles, matchPose } from '../js/scoring.js';
 import { fakeLandmarks } from '../js/sim.js';
@@ -37,28 +38,32 @@ test('不評分的肢段不影響分數，也不會出現在建議裡', () => {
 test('照著小人跳，每個評分拍點都會得分', () => {
   for (const k of KEYS) {
     assert.ok(matchPose(k.pose, see(demoPose(k.t))).score > 0.95, k.cue);
-    assert.ok(Math.abs(demoPose(k.t)[10] % 360) < 1, `${k.cue} 要面向前方`);
+    if (k.t !== 19) assert.ok(bodyAt(k.t).facing > 0.7, `${k.cue} 要面向前方`); // 19 秒是側身
   }
 });
-test('小人的動作連續，不會瞬間跳動', () => {
-  for (let t = 0; t < VIDEO_END; t += 1 / 60) {
-    const a = demoPose(t), b = demoPose(t + 1 / 60);
-    a.slice(0, 10).forEach((v, i) => assert.ok(Math.abs(b[i] - v) < 32, `${t.toFixed(2)} ${i}`));
+test('小人會轉三圈，而且都轉回正面', () => {
+  let turns = 0, back = false;
+  for (let t = 0; t < VIDEO_END; t += 1 / 30) {
+    const f = bodyAt(t).facing;
+    if (f < -0.7) back = true;
+    if (back && f > 0.7) { turns++; back = false; }
   }
+  assert.equal(turns, 3);
+  assert.equal(back, false);
 });
 test('兩次胸前愛心：雙手都比愛心，而且在胸前靠在一起', () => {
   for (const t of [15.32, 24.2]) {
     const hands = demoHands(t);
     assert.deepEqual(hands.map((h) => [h.shape, h.w]), [['heart', 1], ['heart', 1]]);
-    const j = placeHands(skeleton(demoPose(t)), hands);
+    const j = placeHands(bodyAt(t).j, hands);
     assert.ok(Math.abs(j.rWr[0] - j.lWr[0]) < 0.15);
     for (const w of [j.lWr, j.rWr]) assert.ok(w[1] > j.chest[1] && w[1] < j.hip[1]);
   }
 });
-test('手的移動連續，不會瞬間跳動', () => {
-  const at = (t) => placeHands(skeleton(demoPose(t)), demoHands(t));
+test('手腳的移動連續，不會瞬間跳動', () => {
+  const at = (t) => placeHands(bodyAt(t).j, demoHands(t));
   for (let t = 0; t < VIDEO_END; t += 1 / 60) {
     const a = at(t), b = at(t + 1 / 60);
-    for (const k of ['lWr', 'rWr', 'lEl', 'rEl']) assert.ok(Math.hypot(a[k][0] - b[k][0], a[k][1] - b[k][1]) < 0.09, `${t.toFixed(2)} ${k}`);
+    for (const k of ['lWr', 'rWr', 'lEl', 'rEl', 'lKn', 'rKn', 'lAn', 'rAn', 'head']) assert.ok(Math.hypot(a[k][0] - b[k][0], a[k][1] - b[k][1]) < 0.09, `${t.toFixed(2)} ${k}`);
   }
 });

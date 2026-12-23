@@ -170,13 +170,13 @@ export class Stage extends Phaser.Scene {
     if (full) g.fillStyle(this.color.color, 0.9).fillRoundedRect(band.x, band.y, band.w, band.h, band.h * 0.08);
     else if (this.mode === 'demo') bg.fillStyle(this.color.color).fillRect(this.me.x, this.me.y, this.me.w, this.me.h);
     // 手往上舉直約是身高的 1.17 倍，要留得下
-    const tall = Math.min(band.h * 0.8, band.w / (full ? 0.8 : 0.96));
+    const tall = Math.min(band.h * 0.8, band.w / (full ? 0.86 : 1.1));
     const cx = band.x + band.w / 2, ground = band.y + band.h * 0.955;
     if (!full) bg.fillStyle(INK, 0.28).fillEllipse(cx, ground, tall * 0.62, tall * 0.08);
-    this.figure(g, pose, cx, ground, tall, 0, this.view.hands);
+    this.figure(g, pose, cx, ground, tall, 0, this.view.hands, this.view.body);
   }
   // 玩家左側的手腳是黃色，右側是藍色
-  figure(g, pose, cx, floor, size, pulse, hands) { drawFigure(g, pose, cx, floor, size, { pulse, hands }); }
+  figure(g, pose, cx, floor, size, pulse, hands, body) { drawFigure(g, pose, cx, floor, size, { pulse, hands, body }); }
   bone(g, a, b, thick, color) {
     for (const [t, c] of [[thick * 1.35, INK], [thick, color]]) {
       g.lineStyle(t, c).lineBetween(a[0], a[1], b[0], b[1]);

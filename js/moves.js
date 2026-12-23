@@ -66,7 +66,7 @@ export function keyPose(moveId, beat) {
 
 export const lerpPose = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
-const LEN = { torso: 0.3, shoulder: 0.1, hip: 0.055, upper: 0.155, fore: 0.15, thigh: 0.24, shin: 0.24, neck: 0.1 };
+export const LEN = { torso: 0.3, shoulder: 0.1, hip: 0.055, upper: 0.155, fore: 0.15, thigh: 0.24, shin: 0.24, neck: 0.1 };
 const rad = (d) => (d * Math.PI) / 180;
 const step = ([x, y], side, deg, len) => [x + side * Math.sin(rad(deg)) * len, y + Math.cos(rad(deg)) * len];
 

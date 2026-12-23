@@ -8,6 +8,7 @@ import { Clip } from './video.js';
 import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoPose, nearestKey } from './idol.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
+const VERSION = 10; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
 const $ = (id) => document.getElementById(id);
 const sim = new URLSearchParams(location.search).get('sim');
 const LATENCY = sim ? 0 : 0.11; // 鏡頭加上背景辨識，大約慢這麼多秒
@@ -729,7 +730,7 @@ if (new URLSearchParams(location.search).has('debug')) {
   setInterval(() => {
     const t = tracker.stream?.getVideoTracks()[0], n = tracker.frames ?? 0;
     box.textContent = [
-      `第 9 版 畫面 ${drawn - lastDrawn}fps`,
+      `第 ${VERSION} 版 畫面 ${drawn - lastDrawn}fps`,
       `鏡頭 ${t ? `${t.readyState}${t.muted ? ' 中斷' : ''}` : '未開'} ${video.paused ? '暫停' : '播放'} ${n - last}fps ${tracker.width}x${tracker.height}`,
       `重連 ${tracker.recoveries} 重啟 ${tracker.restarts} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
       `音樂 ${song?.ctx.state ?? '-'} 語音 ${globalThis.speechSynthesis ? speechSynthesis.getVoices().length : '不支援'} ${voice.busy ? '說話中' : ''}`,

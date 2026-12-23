@@ -33,3 +33,7 @@
 `index.html` 的 Content-Security-Policy 用 `connect-src` 擋掉了這個連線。放寬該設定前，請先加上告知與同意。
 
 選 YouTube 歌曲時才會載入 YouTube（使用 youtube-nocookie.com）。
+
+## 發佈
+
+每次發佈把 `version.json` 的 `version` 和 `js/main.js` 的 `VERSION` 一起加 1（`npm test` 會檢查），玩家打開時會自動換成新版。

@@ -31,6 +31,7 @@ export class Stage extends Phaser.Scene {
     this.subText = text();
     this.nextText = text().setOrigin(0, 0.5);
     this.scoreText = text().setOrigin(0, 0);
+    this.noteText = text({ color: '#1c1a27' }).setOrigin(0.5);
     this.popText = text({ align: 'center' }).setOrigin(0.5).setAlpha(0);
     this.color = Phaser.Display.Color.IntegerToColor(this.view.color);
     this.scale.on('resize', () => this.layout());
@@ -72,15 +73,15 @@ export class Stage extends Phaser.Scene {
       return;
     }
     if (!this.wide) {
-      coach.h = bar + seek + Math.max(min, (H - bar - seek) * (this.mode === 'full' ? 0.5 : 0.66));
+      coach.h = bar + seek + Math.max(min, (H - bar - seek) * (this.mode === 'full' ? 0.5 : 0.56));
       Object.assign(me, { y: coach.h, h: H - coach.h });
     }
     this.film = { x: 0, y: bar, w: coach.w, h: coach.h - bar - seek };
     this.seekAt = { x: 0, y: coach.h - seek, w: coach.w };
-    const line = this.wide ? 0 : 50 * dpr; // 直拿時，小人上面留兩行說明
+    const line = this.wide ? 0 : 38 * dpr; // 直拿時，小人上面留一行說明
     this.band = { ...me, y: me.y + line, h: me.h - line };
     if (this.mode === 'full') {
-      const h = Math.min(me.h * 0.5, 150 * dpr), w = h * 0.8, gap = 10 * dpr;
+      const h = Math.min(me.h * 0.55, 170 * dpr), w = h * 0.8, gap = 10 * dpr;
       this.band = { x: me.x + me.w - w - gap, y: me.y + me.h - h - gap, w, h };
     }
   }
@@ -94,6 +95,7 @@ export class Stage extends Phaser.Scene {
     this.scoreText.setFontSize(21 * dpr).setPosition(this.me.x + 16 * dpr, this.me.y + (this.wide ? 14 : 8) * dpr);
     this.subText.setFontSize((this.wide ? 15 : 17) * dpr);
     this.subAt = null;
+    if (this.mode === 'full') this.popText.setX((this.me.x + this.band.x) / 2); // 不蓋到角落的小人
     const s = this.clipBox.style;
     const f = this.film, b = this.seekBar.style;
     const inset = this.mode === 'turn' ? 8 : 24; // 避開手機邊緣的返回手勢
@@ -162,6 +164,7 @@ export class Stage extends Phaser.Scene {
 
     if (v.player && (!clip || this.mode !== 'demo')) this.player(g, v.player);
     if (clip && this.mode === 'full') this.guide(g, v.pose);
+    if (!clip) set(this.noteText, '');
   }
 
   // 影片模式的小人
@@ -169,11 +172,26 @@ export class Stage extends Phaser.Scene {
     const { band, bg } = this, full = this.mode === 'full';
     if (full) g.fillStyle(this.color.color, 0.9).fillRoundedRect(band.x, band.y, band.w, band.h, band.h * 0.08);
     else if (this.mode === 'demo') bg.fillStyle(this.color.color).fillRect(this.me.x, this.me.y, this.me.w, this.me.h);
-    // 手往上舉直約是身高的 1.17 倍，要留得下
-    const tall = Math.min(band.h * 0.8, band.w / (full ? 0.86 : 1.1));
-    const cx = band.x + band.w / 2, ground = band.y + band.h * 0.955;
+    // 手往上舉直約是身高的 1.17 倍，要留得下；腳下也留空間，不貼著底邊
+    const tall = Math.min(band.h * 0.75, band.w / (full ? 0.86 : 1.05));
+    const free = band.h - tall * 1.18;
+    const cx = band.x + band.w / 2, ground = band.y + band.h - Math.max(band.h * 0.115, free * 0.4);
     if (!full) bg.fillStyle(INK, 0.28).fillEllipse(cx, ground, tall * 0.62, tall * 0.08);
     this.figure(g, pose, cx, ground, tall, 0, this.view.hands, this.view.body);
+    this.note(g, cx, ground - tall * 1.18, tall);
+  }
+  // 細節動作的文字：小人頭上放得下就放頭上，不然放右邊；角落的小人放在框的上面
+  note(g, cx, top, tall) {
+    const { band, noteText: n } = this, dpr = window.__dpr, full = this.mode === 'full';
+    set(n, this.view.note ?? '');
+    if (!n.text) return;
+    n.setFontSize((full ? 16 : 18) * dpr);
+    const w = n.width + 20 * dpr, h = n.height + 10 * dpr, right = band.x + band.w;
+    let x = cx, y = top - h * 0.6;
+    if (full) { x = right - w / 2; y = band.y - h / 2 - 6 * dpr; }
+    else if (y - h / 2 < band.y) { x = Math.min(cx + tall * 0.56 + w / 2, right - w / 2 - 8 * dpr); y = top + tall * 0.12; }
+    g.fillStyle(LEFT).fillRoundedRect(x - w / 2, y - h / 2, w, h, h * 0.3);
+    n.setPosition(x, y);
   }
   // 玩家左側的手腳是黃色，右側是藍色
   figure(g, pose, cx, floor, size, pulse, hands, body) { drawFigure(g, pose, cx, floor, size, { pulse, hands, body }); }

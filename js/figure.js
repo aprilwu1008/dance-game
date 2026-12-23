@@ -11,6 +11,7 @@ const SPOTS = {
   kiss: { x: -0.045, y: 0, dir: [0.35, -1] },
   chin: { x: -0.035, y: 0.012, dir: [0.3, -1] },
   you: { x: -0.085, y: 0.045, dir: [0, -1] },
+  clap: { x: 0, y: 0, dir: [0, -1] }, // 位置見 placeHands
   ya: { x: -0.07, y: -0.01, dir: [-0.1, -1] },
   hip: { from: 'Hip', x: -0.045, y: -0.045, dir: [0.5, 1] },
 };
@@ -21,11 +22,13 @@ const turnBy = ([x, y], deg) => { const r = (deg * Math.PI) / 180, c = Math.cos(
 // 把手移到指定位置，手肘不動；只影響畫面，不影響評分用的角度
 export function placeHands(j, hands) {
   const out = { ...j };
+  // 拍手：以兩手中間為準，往身體外側移一點，才不會和臉疊在一起
+  const mid = mix(j.lWr, j.rWr, 0.5), away = mid[0] > j.chest[0] ? 0.05 : -0.05;
   [['l', 1], ['r', -1]].forEach(([k, m], i) => {
     const h = hands?.[i], spot = SPOTS[h?.spot];
     if (!spot || !h.w) return;
     const from = spot.from ? j[k + spot.from] : j.chest;
-    const to = [from[0] + spot.x * m, from[1] + spot.y];
+    const to = h.shape === 'clap' ? [mid[0] + away - m * (0.02 + h.gap * 0.062), mid[1]] : [from[0] + spot.x * m, from[1] + spot.y];
     out[`${k}Wr`] = mix(j[`${k}Wr`], to, h.w);
   });
   return out;
@@ -106,6 +109,7 @@ export function drawFigure(g, pose, cx, floor, size, { pulse = 0, hands = null, 
   // 手臂和手畫在最上面，才看得到手勢
   if (heart) { armLimbs(['l', 'r']); drawHeart(chest); return; }
   drawArms('lr'.split('').filter((k) => !behind(k)));
+  if (hands?.[0]?.hit && hands[0].w > 0.5) drawClap(mix(j.lWr, j.rWr, 0.5));
 
   function armLimbs(which) {
    for (const [k, c] of [['l', LEFT], ['r', RIGHT]]) if (which.includes(k)) {
@@ -120,7 +124,8 @@ export function drawFigure(g, pose, cx, floor, size, { pulse = 0, hands = null, 
     const palm = body?.palms[i];
     let dir = unit(palm && Math.hypot(...palm) > 0.25 ? palm : [wr[0] - el[0], wr[1] - el[1]]);
     const aim = SPOTS[h?.spot]?.dir;
-    if (aim) dir = unit(mix(dir, unit([aim[0] * m, aim[1]]), h.w));
+    if (h?.shape === 'clap') dir = unit(mix(dir, [-m * h.gap * 0.5, -1], h.w)); // 分開時手掌往外倒
+    else if (aim) dir = unit(mix(dir, unit([aim[0] * m, aim[1]]), h.w));
     const inward = pose[i * 2 + 1];
     const shape = h && h.w > 0.5 ? h.shape : !body && inward < -25 && inward > -85 ? 'fist' : 'open'; // 叉腰時握拳
     drawHand(wr, dir, m * (facing < 0 ? -1 : 1), shape);
@@ -132,11 +137,19 @@ export function drawFigure(g, pose, cx, floor, size, { pulse = 0, hands = null, 
     const finger = (deg, len, r = 0.0105) => { const v = turnBy(dir, deg); return [palm, [palm[0] + v[0] * len, palm[1] + v[1] * len], r, r, SKIN]; };
     const parts = [[wr, palm, 0.022, shape === 'open' ? 0.027 : 0.031, SKIN]];
     if (shape === 'open') parts.push(finger(-27, 0.062), finger(-9, 0.071), finger(9, 0.071), finger(27, 0.062), finger(68 * m, 0.05, 0.012));
+    if (shape === 'clap') parts.push([palm, [palm[0] + dir[0] * 0.07, palm[1] + dir[1] * 0.07], 0.024, 0.017, SKIN]);
     if (shape === 'point') parts.push(finger(0, 0.088, 0.0125));
     if (shape === 'you') parts.push([[palm[0], palm[1] - 0.004], palm, 0.0165, 0.0165, SKIN]); // 指向鏡頭：只看得到指尖
     if (shape === 'ya') parts.push(finger(-17, 0.09, 0.0125), finger(17, 0.09, 0.0125));
     outlined(shape === 'you' ? parts.slice(0, 1) : parts, 1);
     if (shape === 'you') outlined(parts.slice(1), 1);
+  }
+  // 拍到的瞬間，手的周圍放射短線
+  function drawClap([x, y]) {
+    for (const deg of [-75, -45, -15, 15, 45, 75]) {
+      const a = (deg * Math.PI) / 180, p = (r) => [x + Math.sin(a) * r, y - 0.05 - Math.cos(a) * r];
+      outlined([[p(0.105), p(0.15), 0.008, 0.008, LEFT]], 1);
+    }
   }
   // 兩隻手各彎成半顆心，中間透出粉紅色；旁邊再飄一顆小愛心，縮小時也認得出來
   function drawHeart(c) {

@@ -5,11 +5,11 @@ import { IOS, PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
 import { Clip } from './video.js';
-import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoPose, nearestKey } from './idol.js';
+import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoNote, demoPose, nearestKey } from './idol.js';
 import { bodyAt } from './idol-motion.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
-const VERSION = 11; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
+const VERSION = 12; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
 const $ = (id) => document.getElementById(id);
 const sim = new URLSearchParams(location.search).get('sim');
 const LATENCY = sim ? 0 : 0.11; // 鏡頭加上背景辨識，大約慢這麼多秒
@@ -469,6 +469,7 @@ function showDemo(t) {
   view.pose = demoPose(t);
   view.hands = demoHands(t);
   view.body = bodyAt(t);
+  view.note = demoNote(t);
 }
 // 播放一段影片；scored 時依影片時間評分，回傳各拍點結果
 async function playClip(from, to, rate, { scored = false, cues = true } = {}) {

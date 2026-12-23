@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { NEUTRAL } from '../js/moves.js';
 import { placeHands } from '../js/figure.js';
 import { bodyAt } from '../js/idol-motion.js';
-import { KEYS, PARTS, VIDEO_END, VIDEO_PASS, demoHands, demoPose, fillPose } from '../js/idol.js';
+import { CLAP_HITS, KEYS, PARTS, VIDEO_END, VIDEO_PASS, demoHands, demoNote, demoPose, fillPose } from '../js/idol.js';
 import { Judge, average, advice, limbAngles, matchPose } from '../js/scoring.js';
 import { fakeLandmarks } from '../js/sim.js';
 
@@ -66,4 +66,14 @@ test('手腳的移動連續，不會瞬間跳動', () => {
     const a = at(t), b = at(t + 1 / 60);
     for (const k of ['lWr', 'rWr', 'lEl', 'rEl', 'lKn', 'rKn', 'lAn', 'rAn', 'head']) assert.ok(Math.hypot(a[k][0] - b[k][0], a[k][1] - b[k][1]) < 0.09, `${t.toFixed(2)} ${k}`);
   }
+});
+test('拍手三下：拍到時兩手貼近，中間會分開，而且有文字', () => {
+  const gap = (t) => { const j = placeHands(bodyAt(t).j, demoHands(t)); return Math.hypot(j.lWr[0] - j.rWr[0], j.lWr[1] - j.rWr[1]); };
+  assert.equal(CLAP_HITS.length, 3);
+  for (const t of CLAP_HITS) {
+    assert.ok(gap(t + 0.02) < 0.06, `${t} 沒有拍到 ${gap(t + 0.02)}`);
+    assert.ok(demoHands(t + 0.02).every((h) => h.shape === 'clap' && h.hit));
+    assert.match(demoNote(t), /拍手/);
+  }
+  for (const t of [18.77, 19]) assert.ok(gap(t) > 0.12, `${t} 沒有分開`);
 });

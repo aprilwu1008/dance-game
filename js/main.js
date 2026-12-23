@@ -3,6 +3,7 @@ import { FINISH, FULL_BPM, FULL_SONG, MOVES, NEUTRAL, PRACTICE_BPM, SECTIONS, TE
 import { Judge, LM, PASS, advice, average, limbAngles, matchPose } from './scoring.js';
 import { PoseTracker } from './pose.js';
 import { Song } from './song.js';
+import { Voice } from './voice.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +26,7 @@ class Stopped extends Error {}
 let landmarks = null, angles = null, attract = 0;
 stage.onFrame = (dt) => {
   if (!run) { idleCoach(dt); return; }
+  guardSound();
   if (paused) return;
   try {
     if (run.camera) readPlayer();
@@ -65,18 +67,28 @@ function loop(fn) {
 }
 const wait = (sec) => { let t = 0; return loop((dt) => ((t += dt) >= sec ? true : undefined)); };
 
-let voice = null;
-const pickVoice = () => { voice = speechSynthesis.getVoices().find((v) => /^zh[-_](TW|Hant)/i.test(v.lang)) ?? null; };
-if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.addEventListener?.('voiceschanged', pickVoice); }
-function say(text) {
-  $('live').textContent = text;
-  if (!voice || !$('opt-voice').checked) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.voice = voice; u.lang = voice.lang; u.rate = 1.1;
-  u.onstart = () => song?.duck(true);
-  u.onend = u.onerror = () => song?.duck(false);
-  speechSynthesis.speak(u);
+const voice = new Voice((talking) => song?.duck(talking));
+function say(text, options) {
+  if (!options?.chatter) $('live').textContent = text;
+  voice.enabled = $('opt-voice').checked;
+  return voice.say(text, options);
+}
+const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
+const PRAISE = ['太棒了！', '很好！', '漂亮！', '就是這樣！', '讚喔！'];
+const CHEER = ['加油！', '沒關係！', '跟著我！'];
+
+// 音樂被系統中斷時自動接回；接不回來就請玩家點一下螢幕
+function guardSound() {
+  const blocked = !!song && song.silent && !paused;
+  if (blocked && performance.now() - (guardSound.at ?? 0) > 1000) { guardSound.at = performance.now(); song.resume().catch(() => {}); }
+  guardSound.since = blocked ? guardSound.since ?? performance.now() : null;
+  $('sound').hidden = !(blocked && performance.now() - guardSound.since > 1200);
+}
+// 跳到一半走出鏡頭，老師會開口叫人
+let lostFor = 0;
+function noticeMissing(dt) {
+  lostFor = landmarks ? 0 : lostFor + dt;
+  if (lostFor > 2.5) { lostFor = -4; stage.pop('我看不到你', false); say('我看不到你，回到鏡頭前面來'); }
 }
 function clearView() {
   Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL });
@@ -97,17 +109,20 @@ async function calibrate() {
   view.title = '先站好位置';
   run.target = null;
   run.simPose = NEUTRAL;
-  let held = 0, spoken = '', sayAt = 0;
+  song.start(PRACTICE_BPM, () => 'C');
+  let held = 0, spoken = '', sayAt = 3.5; // 先讓開場白說完
   await loop((dt) => {
     const problem = placement();
     held = problem ? 0 : held + dt;
     view.sub = problem || '很好，站著別動';
     view.count = problem ? '' : String(Math.max(1, Math.ceil(2 - held)));
     sayAt -= dt;
-    if (view.sub !== spoken && sayAt <= 0) { spoken = view.sub; sayAt = 2.5; say(spoken); }
+    view.pulse = pulse(Math.max(0, song.beat()));
+    if (problem && sayAt <= 0) { sayAt = view.sub === spoken ? 5 : 3; spoken = view.sub; say(spoken); }
     return held >= 2 ? true : undefined;
   });
   run.simPose = null;
+  song.stop();
 }
 function placement() {
   if (!landmarks) return '站到鏡頭前面，讓我看到你';
@@ -128,11 +143,12 @@ async function teach(moves, title) {
   const music = moves.every((m) => SECTIONS[1].moves.includes(m)) ? 'B' : 'A';
   let judge = new Judge(TEACH_BPM, upperOnly), recent = [], index = 0, tries = 0, at = -1, done = false, decided = -1;
   const forced = [];
+  let opener = '站得很好！先看我跳。', checked = -1;
   run.skip = false;
   $('btn-skip').hidden = false;
   song.start(TEACH_BPM, (i) => (done && i >= plan.length ? null : music));
   view.color = COLORS[music];
-  await loop(() => {
+  await loop((dt) => {
     const beat = song.beat();
     const eight = Math.max(0, Math.floor(beat / 8));
     const cur = plan[Math.min(eight, plan.length - 1)];
@@ -141,14 +157,21 @@ async function teach(moves, title) {
       if (!cur.demo) for (let b = 0; b < 8; b++) judge.add(eight * 8 + b, keyPose(cur.move, b), cur.move);
       const m = MOVES[cur.move];
       view.title = m.name;
-      if (cur.demo) { view.sub = `先看一次：${m.tip}`; say(`${m.name}。${m.tip}`); }
-      else if (tries === 0) { view.sub = `換你跟著跳。${m.tip}`; say('換你跳'); }
+      if (cur.demo) { view.sub = `先看一次：${m.tip}`; say(`${opener}${m.name}。${m.tip}`); opener = ''; }
+      else if (tries === 0) { view.sub = `換你跟著跳。${m.tip}`; say('換你跳！'); }
     }
     dancePose(beat, (b) => keyPose((plan[b >> 3] ?? cur).move, b % 8));
     run.target = cur.demo ? null : keyPose(cur.move, Math.max(0, Math.round(beat)) % 8);
     view.score = `${title} ${Math.min(index + 1, moves.length)}/${moves.length}`;
     judge.feed(beat - (LATENCY * TEACH_BPM) / 60, angles);
     recent.push(...judge.settle(beat));
+    if (!cur.demo) noticeMissing(dt);
+    // 跳到一半就先給回應
+    if (!cur.demo && recent.length === 4 && checked !== eight) {
+      checked = eight;
+      if (average(recent) >= PASS) say(pickOne(PRAISE), { chatter: true });
+      else if (landmarks) { const hint = advice(recent); say(hint === view.sub ? '跟著我，慢慢來' : hint, { chatter: true }); }
+    }
 
     if (run.skip && !done) {
       run.skip = false;
@@ -169,14 +192,14 @@ async function teach(moves, title) {
         recent = []; tries++;
         const pass = s >= PASS;
         if (pass || tries >= MAX_TRIES) {
-          if (pass) { stage.pop('學會了！', true); stage.burst(); } else { forced.push(cur.move); stage.pop('先往下學，等一下再練', false); }
+          if (pass) { stage.pop('學會了！', true); stage.burst(); opener = '學會了！下一個，'; } else { forced.push(cur.move); stage.pop('先往下學，等一下再練', false); opener = '先往下學，等一下再練。'; }
           index++; tries = 0;
           if (index < moves.length) plan.push({ move: moves[index], demo: true });
           else done = true;
         } else {
           stage.pop(s >= PASS - 0.2 ? '差一點，再來一次' : '沒關係，再來一次', false);
           view.sub = hint || MOVES[cur.move].tip;
-          say(hint || '再來一次');
+          say(`${s >= PASS - 0.2 ? '差一點！' : '再來一次！'}${hint}`);
           plan.push({ move: cur.move });
         }
       }
@@ -201,9 +224,9 @@ async function dance(eights, bpm, { scored = true, title } = {}) {
   const last = eights.length === FULL_SONG.length ? FINISH : NEUTRAL;
   const get = (b) => (b >= total ? last : keyPose(eights[b >> 3].move, b % 8));
   eights.forEach((e, i) => { if (e.move) for (let b = 0; b < 8; b++) judge.add(i * 8 + b, keyPose(e.move, b), e.move); });
-  let group = [], at = -1;
+  let group = [], at = -1, called = -1, mood = '';
   song.start(bpm, (i) => eights[i]?.music ?? null);
-  await loop(() => {
+  await loop((dt) => {
     const beat = song.beat();
     const i = Math.min(eights.length - 1, Math.max(0, Math.floor(beat / 8)));
     const cur = eights[i], next = eights[i + 1];
@@ -214,9 +237,15 @@ async function dance(eights, bpm, { scored = true, title } = {}) {
       view.sub = cur.move ? '' : '聽節拍，準備開始';
     }
     dancePose(beat, get);
+    // 換動作前先報下一個動作的名字
+    if (next && called !== i && beat >= i * 8 + 5) {
+      called = i;
+      say(mood ? `${mood}接著${MOVES[next.move].name}` : cur.move ? `下一個，${MOVES[next.move].name}` : `準備，${MOVES[next.move].name}`);
+    }
     if (beat >= total) { view.count = ''; view.title = '漂亮收尾！'; }
     view.next = next ? { name: MOVES[next.move].name, pose: keyPose(next.move, 0), progress: Math.max(0, (beat % 8) / 8) } : null;
     if (scored) {
+      if (cur.move && beat < total) noticeMissing(dt);
       run.target = cur.move && beat < total ? keyPose(cur.move, Math.max(0, Math.round(beat)) % 8) : null;
       judge.feed(beat - (LATENCY * bpm) / 60, angles);
       for (const e of judge.settle(beat)) {
@@ -225,6 +254,8 @@ async function dance(eights, bpm, { scored = true, title } = {}) {
           const s = average(group);
           stage.pop(s >= 0.85 ? '太棒了！' : s >= PASS ? '不錯！' : '跟上來！', s >= PASS);
           group = [];
+          // 應援跟著下一次報動作一起說；每兩個動作一次，才不會太吵
+          if (e.beat % 8 === 3) mood = i % 2 === 1 && landmarks ? pickOne(s >= PASS ? PRAISE : CHEER) : '';
         }
       }
       view.score = all.length ? `${Math.round(average(all) * 100)} 分` : null;
@@ -256,6 +287,8 @@ async function card({ title, text = '', list = [], right, left }) {
   show('card');
   $('card-title').focus();
   $('panel').scrollTop = 0;
+  song.start(PRACTICE_BPM, () => 'C');
+  say(`${title}。${text}${hands ? `要${right}，舉右手。要${left}，舉左手。` : ''}`);
   let choice, armed = false, beat = 0;
   const hold = { right: 0, left: 0 };
   $('card-right').onclick = () => { choice = 'right'; };
@@ -275,6 +308,7 @@ async function card({ title, text = '', list = [], right, left }) {
     return choice;
   });
   for (const s of ['left', 'right']) $(`card-${s}`).style.setProperty('--hold', 0);
+  song.stop();
   show(null);
   clearView();
   return picked;
@@ -304,7 +338,7 @@ async function learn() {
     await teach(s.moves, s.title);
     for (;;) {
       clearView();
-      say(`${s.title}學完了，連起來跳一次`);
+      say(`${s.title}都學完了，連起來跳一次！`);
       const music = s.id;
       const events = await dance([{ music: 'I', move: null }, ...s.moves.map((move) => ({ music, move }))], PRACTICE_BPM, { title: `${s.title}連起來跳` });
       const score = Math.round(average(events) * 100);
@@ -323,7 +357,6 @@ async function perform() {
     clearView();
     say('整首歌，準備開始');
     const r = report(await dance(FULL_SONG, FULL_BPM, { title: '跳整首' }));
-    say(r.title);
     const canPractice = r.weak.length > 0;
     const pick = await card({ ...r, right: '再跳一次', left: canPractice ? '練習弱的動作' : '從頭學一遍' });
     if (pick === 'left') { if (canPractice) await teach(r.weak, '加強'); else await learn(); }
@@ -337,7 +370,10 @@ async function start(kind) {
   let lock;
   try {
     song ??= new Song();
-    song.unlock();
+    song.unlock().catch(() => {});
+    // 一定要在點按鈕的當下說第一句，手機才會放行後面的語音
+    say(kind === 'watch' ? '先看我跳一次' : '嗨！我是你的舞蹈老師。退後一點，讓我看到你的全身。', { now: true });
+    lostFor = 0;
     show(null);
     clearView();
     $('btn-skip').hidden = true;
@@ -377,7 +413,8 @@ function stop() {
   run = null;
   if (me) { me.dead = true; me.fail(new Stopped()); }
   song?.stop();
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  voice.stop();
+  $('sound').hidden = true;
   tracker.closeCamera();
   clearView();
   view.color = COLORS.A;
@@ -406,13 +443,21 @@ function togglePause(on = !paused) {
   if (!run || on === paused) return;
   paused = on;
   $('btn-pause').textContent = on ? '繼續' : '暫停';
-  if (on) { song.pause(); stage.pop('暫停中', false, true); } else { song.resume(); stage.popText.setAlpha(0); }
+  if (on) { voice.stop(); song.pause(); stage.pop('暫停中', false, true); } else { song.resume(); stage.popText.setAlpha(0); }
 }
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => start(b.dataset.go);
 $('card-home').onclick = stop;
 $('btn-quit').onclick = stop;
 $('btn-skip').onclick = () => { if (run) run.skip = true; };
+$('btn-test').onclick = () => {
+  song ??= new Song();
+  song.unlock().catch(() => {});
+  song.start(FULL_BPM, (i) => (i < 1 ? 'B' : null));
+  say('嗨！聽得到音樂和我的聲音嗎？', { now: true });
+  $('test-note').hidden = false;
+};
+$('sound').onclick = () => { song?.unlock().catch(() => {}); say('聽得到了嗎？我們繼續', { now: true }); };
 $('btn-pause').onclick = () => togglePause();
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && run) stop();
@@ -421,4 +466,5 @@ addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (document.hidden && $('panel').hidden) togglePause(true); });
 view.color = COLORS.A;
 show('home');
-if (sim) window.__dance = { view, stage, song: () => song, run: () => run, tracker };
+if (sim) voice.log = [];
+if (sim) window.__dance = { voice, view, stage, song: () => song, run: () => run, tracker };

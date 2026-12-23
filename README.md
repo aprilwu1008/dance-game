@@ -11,6 +11,7 @@
 | --- | --- |
 | 舞步、整首編排、速度 | `js/moves.js` |
 | 音樂 | `js/song.js` |
+| 語音 | `js/voice.js`（使用手機內建語音） |
 | 評分鬆緊、及格線 | `js/scoring.js` |
 | 教學流程與文字 | `js/main.js` |
 | 舞台畫面 | `js/stage.js` |

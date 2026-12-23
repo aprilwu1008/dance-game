@@ -1,4 +1,5 @@
 // 原創舞曲，全部用 Web Audio 即時合成；換 BPM 不會變調。
+const LOUD = 0.8, DUCKED = 0.4;
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 
 // 每個八拍兩小節，和弦成對輪替
@@ -22,8 +23,15 @@ export class Song {
     const ctx = (this.ctx = new (window.AudioContext || window.webkitAudioContext)());
     this.master = ctx.createGain();
     const comp = ctx.createDynamicsCompressor();
-    this.master.connect(comp).connect(ctx.destination);
-    this.master.gain.value = 0.8;
+    const loud = ctx.createGain(), limit = ctx.createDynamicsCompressor();
+    // 最後一關柔性壓縮：放大音量又不破音
+    const soft = (this.output = ctx.createWaveShaper());
+    soft.curve = Float32Array.from({ length: 2049 }, (_, i) => Math.tanh((i / 1024 - 1) * 1.6) * 0.97);
+    comp.threshold.value = -20; comp.ratio.value = 4;
+    loud.gain.value = 1.5;
+    limit.threshold.value = -3; limit.ratio.value = 20; limit.attack.value = 0.002; limit.release.value = 0.1;
+    this.master.connect(comp).connect(loud).connect(limit).connect(soft).connect(ctx.destination);
+    this.master.gain.value = LOUD;
     // 旋律共用的回音
     this.echo = ctx.createDelay(1);
     const fb = ctx.createGain(), wet = ctx.createGain();
@@ -35,7 +43,27 @@ export class Song {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
   // 必須在點擊事件裡呼叫，iOS 才會出聲
-  unlock() { return this.ctx.resume(); }
+  unlock() {
+    // iPhone 靜音鍵會關掉 Web Audio；宣告成「播放媒體」就不受影響
+    if (navigator.audioSession) { try { navigator.audioSession.type = 'playback'; } catch { /* 舊版不支援 */ } }
+    else if (/iPhone|iPad|iPod/.test(navigator.userAgent)) this.#silentLoop();
+    return this.ctx.resume();
+  }
+  // 舊版 iOS：循環播放一段無聲音檔，效果同上
+  #silentLoop() {
+    if (!this.keeper) {
+      const rate = 8000, wav = new DataView(new ArrayBuffer(44 + rate));
+      const str = (at, s) => [...s].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
+      str(0, 'RIFF'); wav.setUint32(4, 36 + rate, true); str(8, 'WAVEfmt '); wav.setUint32(16, 16, true);
+      wav.setUint16(20, 1, true); wav.setUint16(22, 1, true); wav.setUint32(24, rate, true); wav.setUint32(28, rate, true);
+      wav.setUint16(32, 1, true); wav.setUint16(34, 8, true); str(36, 'data'); wav.setUint32(40, rate, true);
+      for (let i = 0; i < rate; i++) wav.setUint8(44 + i, 128);
+      this.keeper = new Audio(URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })));
+      this.keeper.loop = true;
+    }
+    this.keeper.play().catch(() => {});
+  }
+  get silent() { return this.ctx.state !== 'running'; }
 
   // getEight(i) 回傳第 i 個八拍的配樂段落，回傳 null 就收尾
   start(bpm, getEight) {
@@ -66,7 +94,7 @@ export class Song {
   }
   pause() { return this.ctx.suspend(); }
   resume() { return this.ctx.resume(); }
-  duck(on) { this.master.gain.setTargetAtTime(on ? 0.35 : 0.8, this.ctx.currentTime, 0.08); }
+  duck(on) { this.master.gain.setTargetAtTime(on ? DUCKED : LOUD, this.ctx.currentTime, 0.08); }
 
   #schedule() {
     const len = 15 / this.bpm;
@@ -84,7 +112,7 @@ export class Song {
     if (music === 'I') {
       if (q === 0) this.#kick(t, 0.7);
       if (q === 2) this.#hat(t, 0.12, 0.03);
-      if (s >= 16 && q === 0) { this.#clap(t, 0.4); this.#tone(t, 81, len, 'square', 0.06, 3000); }
+      if (s >= 16 && q === 0) { this.#clap(t, 0.4); this.#tone(t, 81, len, 'square', 0.2, 4000); }
       return;
     }
     const soft = music === 'C';
@@ -96,12 +124,12 @@ export class Song {
 
     const [root, chord] = CHORDS[music][eight % 2][s >> 4];
     const b = s % 16;
-    if (music === 'B') { if (b % 2 === 0) this.#tone(t, b % 4 ? root + 12 : root, len * 1.6, 'sawtooth', 0.2, 700); }
-    else if ([0, 3, 6, 10, 12].includes(b)) this.#tone(t, b === 6 || b === 12 ? root + 12 : root, len * 2, 'sawtooth', 0.22, 550);
+    if (music === 'B') { if (b % 2 === 0) this.#tone(t, b % 4 ? root + 12 : root, len * 1.6, 'sawtooth', 0.24, 2000); }
+    else if ([0, 3, 6, 10, 12].includes(b)) this.#tone(t, b === 6 || b === 12 ? root + 12 : root, len * 2, 'sawtooth', 0.26, 1800);
     const stabs = music === 'B' ? [2, 6, 10, 14] : soft ? [0] : [3, 6, 11];
-    if (stabs.includes(b)) for (const n of chord) this.#tone(t, n, soft ? len * 14 : len * 1.3, 'sawtooth', 0.05, soft ? 1100 : 2200);
+    if (stabs.includes(b)) for (const n of chord) this.#tone(t, n, soft ? len * 14 : len * 1.3, 'sawtooth', soft ? 0.09 : 0.12, soft ? 1800 : 3600);
     for (const [at, n, l] of MELODY[music][eight % 2]) {
-      if (at === s) this.#tone(t, n, l * len * 0.95, music === 'C' ? 'triangle' : 'square', music === 'A' ? 0.06 : 0.09, 3200, true);
+      if (at === s) this.#tone(t, n, l * len * 0.95, music === 'C' ? 'triangle' : 'square', music === 'C' ? 0.3 : music === 'A' ? 0.17 : 0.2, 4500, true);
     }
   }
   #ending(t) {
@@ -127,7 +155,8 @@ export class Song {
   #kick(t, vol) {
     const o = this.ctx.createOscillator();
     o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-    o.connect(this.#env(t, 0.28, vol)); o.start(t); o.stop(t + 0.3);
+    o.connect(this.#env(t, 0.28, vol * 0.75)); o.start(t); o.stop(t + 0.3);
+    this.#noise(t, 0.03, vol * 0.35, 'bandpass', 1200); // 敲擊聲，小喇叭也聽得到拍點
   }
   #noise(t, dur, vol, type, freq) {
     const n = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter();

@@ -63,6 +63,10 @@ export class Song {
     }
     this.keeper.play().catch(() => {});
   }
+  releaseSession() {
+    if (navigator.audioSession) { try { navigator.audioSession.type = 'auto'; } catch { /* 舊版不支援 */ } }
+    this.keeper?.pause();
+  }
   get silent() { return this.ctx.state !== 'running'; }
 
   // getEight(i) 回傳第 i 個八拍的配樂段落，回傳 null 就收尾

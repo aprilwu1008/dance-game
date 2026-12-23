@@ -4,6 +4,7 @@
 
 - 啟動：`npm start`，打開 http://localhost:8795
 - 測試：`npm test`
+- 手機鏡頭或聲音有問題時：網址加 `?debug=1` 顯示狀態
 - 沒有鏡頭時測流程：網址加 `?sim=good`、`?sim=half` 或 `?sim=idle`
 - 上線：把 `index.html`、`style.css`、`js/` 放到任何 HTTPS 靜態空間（鏡頭只能在 HTTPS 或 localhost 使用）
 

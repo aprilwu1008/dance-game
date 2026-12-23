@@ -36,9 +36,27 @@ stage.onFrame = (dt) => {
     run.tick?.(dt / 1000);
   } catch (e) { run?.fail(e); }
 };
+// 鏡頭中斷就自動重連；一直中斷，代表語音或音效設定跟鏡頭互相干擾，逐步關掉
+let mending = false;
+function guardCamera() {
+  if (tracker.error) { const e = tracker.error; tracker.error = null; throw e; }
+  if (mending || !tracker.stalled) return;
+  mending = true;
+  const me = run;
+  stage.pop('鏡頭重新連線中', false);
+  tracker.recover().then((reopened) => {
+    if (!reopened || run !== me) return;
+    if (tracker.recoveries === 2 && $('opt-voice').checked) {
+      $('opt-voice').checked = false;
+      voice.stop();
+      stage.pop('語音會中斷鏡頭\n改用文字提示', false);
+    } else if (tracker.recoveries === 3) song?.releaseSession();
+  }).catch((e) => { if (run === me) me.fail(e); }).finally(() => { setTimeout(() => { mending = false; }, 1500); });
+}
 function readPlayer() {
+  if (!sim) guardCamera();
   if (sim) landmarks = fakeLandmarks(run.simPose ?? simPose(sim, view.pose), 640, 480);
-  else if (tracker.update()) landmarks = tracker.landmarks;
+  else if (tracker.update() || tracker.recovering) landmarks = tracker.landmarks;
   const width = sim ? 640 : tracker.width, height = sim ? 480 : tracker.height;
   angles = limbAngles(landmarks, width, height);
   view.player = { landmarks, width, height, sim: !!sim, match: run.target && angles ? matchPose(run.target, angles, upperOnly) : null };
@@ -99,6 +117,7 @@ function clearView() {
 function show(id) {
   $('hud').hidden = !!id;
   stage.menu = !!id;
+  tracker.setCovered(!!id);
   if (id) stage.clip = false;
   stage.layout();
   $('panel').hidden = !id;
@@ -129,7 +148,8 @@ async function calibrate() {
   song.stop();
 }
 function placement() {
-  if (!landmarks) return '站到鏡頭前面，讓我看到你';
+  if (!sim && (tracker.recovering || tracker.stalled)) return '鏡頭重新連線中，請等一下';
+  if (!landmarks) return !sim && tracker.dark ? '太暗了，我看不清楚，請開燈' : '站到鏡頭前面，讓我看到你';
   const ok = (n) => { const p = landmarks[LM[n]]; return p.visibility >= 0.5 && p.x > 0.02 && p.x < 0.98 && p.y > 0.01 && p.y < 0.99; };
   if (!['head', 'lSh', 'rSh', 'lHip', 'rHip'].every(ok)) return '再退後一點，讓上半身完整入鏡';
   // 手舉直時大約比頭高出 0.7 個軀幹
@@ -585,7 +605,7 @@ function togglePause(on = !paused) {
   paused = on;
   $('btn-pause').textContent = on ? '繼續' : '暫停';
   if (stage.clip) { if (on) clip.pause(); else if (run.clipOn) clip.resume(); }
-  if (on) { voice.stop(); song.pause(); stage.pop('暫停中', false, true); } else { song.resume(); stage.popText.setAlpha(0); }
+  if (on) { voice.stop(); song.pause(); stage.pop('暫停中', false, true); } else { tracker.frameAt = performance.now(); song.resume(); stage.popText.setAlpha(0); }
 }
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => start(b.dataset.go);
@@ -608,5 +628,20 @@ addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (document.hidden && $('panel').hidden) togglePause(true); });
 view.color = COLORS.A;
 show('home');
+// 網址加 ?debug=1 會顯示鏡頭狀態，手機出問題時截圖就能判斷
+if (new URLSearchParams(location.search).has('debug')) {
+  const box = Object.assign(document.createElement('pre'), { id: 'debug' });
+  document.body.append(box);
+  let last = 0;
+  setInterval(() => {
+    const t = tracker.stream?.getVideoTracks()[0], n = tracker.frames ?? 0;
+    box.textContent = [
+      `鏡頭 ${t ? `${t.readyState}${t.muted ? ' 中斷' : ''}` : '未開'} ${video.paused ? '暫停' : '播放'} ${n - last}fps ${tracker.width}x${tracker.height}`,
+      `重連 ${tracker.recoveries} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
+      `音樂 ${song?.ctx.state ?? '-'} 語音 ${globalThis.speechSynthesis ? speechSynthesis.getVoices().length : '不支援'} ${voice.busy ? '說話中' : ''}`,
+    ].join('\n');
+    last = n;
+  }, 1000);
+}
 if (sim) voice.log = [];
 if (sim) window.__dance = { voice, clip, view, stage, song: () => song, run: () => run, tracker };

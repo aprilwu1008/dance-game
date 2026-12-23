@@ -2,6 +2,10 @@
 const PKG = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
+// 網址加 ?ios=1 可在電腦上測 iPhone 的行為
+export const IOS = new URLSearchParams(location.search).has('ios') || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const LONG_SIDE = 384; // 送去辨識的畫面大小，再大也不會更準
+const WORKER_STALL = 5000;
 const STALL = 2000; // 毫秒：這麼久沒有新畫面就當作鏡頭中斷
 
 export class PoseTracker {
@@ -11,11 +15,11 @@ export class PoseTracker {
     this.lastFrame = -1;
     this.recoveries = 0;
     this.cost = 0; // 每次偵測花的毫秒數
-    this.nextAt = 0;
+    this.busy = false;
+    this.restarts = 0;
     this.dark = false;
-    this.thumb = document.createElement('canvas');
-    this.thumb.width = this.thumb.height = 16;
-    this.thumb2d = this.thumb.getContext('2d', { willReadFrequently: true });
+    this.shot = document.createElement('canvas');
+    this.shot2d = this.shot.getContext('2d', { willReadFrequently: true });
   }
   get width() { return this.video.videoWidth || 640; }
   get height() { return this.video.videoHeight || 480; }
@@ -84,59 +88,87 @@ export class PoseTracker {
     this.video.srcObject = null;
     this.landmarks = null;
     this.recoveries = 0;
+    this.restarts = 0;
   }
   loadModel() {
-    this.loading ??= this.#load().catch((e) => {
+    this.loading ??= this.#startWorker(IOS ? 'CPU' : 'GPU').catch((e) => {
       this.loading = null;
       throw Object.assign(new Error(`model: ${e.message}`), { name: 'ModelError' });
     });
     return this.loading;
   }
-  async #load(delegate) {
-    const { FilesetResolver, PoseLandmarker } = await import(`${PKG}/vision_bundle.mjs`);
-    const files = await FilesetResolver.forVisionTasks(`${PKG}/wasm`);
-    const create = (type) => PoseLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: MODEL, delegate: type }, runningMode: 'VIDEO', numPoses: 1,
-    });
-    this.delegate = delegate ?? 'GPU';
-    this.model = await create(this.delegate).catch((e) => {
-      if (delegate) throw e;
-      this.delegate = 'CPU';
-      return create('CPU');
-    });
+  async #startWorker(delegate) {
+    this.worker?.terminate();
+    this.ready = this.busy = false;
+    this.delegate = delegate;
+    const code = await (await fetch(new URL('./pose-worker.js', import.meta.url))).text();
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    const worker = (this.worker = new Worker(url, { type: 'module' }));
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timeout')), 60000);
+        worker.onerror = (e) => { clearTimeout(timer); reject(new Error(e.message || 'worker')); };
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (data.type === 'ready') resolve(); else reject(new Error(data.message));
+        };
+        worker.postMessage({ type: 'load', pkg: PKG, model: MODEL, delegate });
+      });
+    } catch (e) {
+      worker.terminate();
+      if (delegate === 'GPU') return this.#startWorker('CPU');
+      throw e;
+    } finally { URL.revokeObjectURL(url); }
+    worker.onmessage = ({ data }) => this.#receive(data);
+    worker.onerror = () => this.#restart();
+    this.ready = true;
   }
-  // 每個遊戲畫格呼叫一次；鏡頭有新畫面才偵測，回傳是否有更新
+  #receive(data) {
+    if (data.type === 'error') { this.#restart(); return; }
+    this.busy = false;
+    this.cost = this.cost ? this.cost * 0.9 + data.cost * 0.1 : data.cost;
+    if (this.recovering || !this.stream) return;
+    this.landmarks = data.landmarks;
+    this.fresh = true;
+  }
+  // 辨識卡死或出錯：只重開背景執行緒，畫面和音樂照常
+  #restart() {
+    if (!this.ready) return;
+    this.landmarks = null;
+    this.ready = false;
+    if (++this.restarts > 3) { this.error = Object.assign(new Error('model keeps failing'), { name: 'ModelError' }); return; }
+    this.loading = this.#startWorker('CPU');
+    this.loading.catch((e) => { this.loading = null; this.error = Object.assign(e, { name: 'ModelError' }); });
+  }
+  // 每個遊戲畫格呼叫一次：有新畫面就送去背景辨識。回傳是否收到新結果
   update() {
     const v = this.video, now = performance.now();
+    if (this.busy && now - this.sentAt > WORKER_STALL) this.#restart();
     const frame = v.requestVideoFrameCallback ? this.frames : v.currentTime;
-    if (!this.model || !this.stream || v.readyState < 2 || frame === this.lastFrame || now < this.nextAt) return false;
-    if (!v.requestVideoFrameCallback) this.frameAt = now;
-    this.lastFrame = frame;
-    try {
-      this.landmarks = this.model.detectForVideo(v, now).landmarks[0] ?? null;
-    } catch (e) {
-      // 手機顯示晶片出狀況時，改用 CPU 重來一次
-      this.landmarks = null;
-      this.model = null;
-      if (this.delegate === 'CPU') throw e;
-      this.loading = this.#load('CPU');
-      this.loading.catch((x) => { this.error = Object.assign(x, { name: 'ModelError' }); });
-      return true;
+    if (this.ready && !this.busy && this.stream && v.readyState >= 2 && v.videoWidth && frame !== this.lastFrame) {
+      if (!v.requestVideoFrameCallback) this.frameAt = now;
+      this.lastFrame = frame;
+      this.#send(v, now);
     }
-    const cost = performance.now() - now;
-    this.frameAt = performance.now(); // 第一次偵測可能卡好幾秒，不能算成鏡頭中斷
-    this.cost = this.cost ? this.cost * 0.9 + cost * 0.1 : cost;
-    // 偵測太慢的手機，至少留一半時間給畫面，才不會整頁卡住
-    this.nextAt = now + Math.min(cost, 200) * 2;
-    if (now > (this.lightAt ?? 0)) { this.lightAt = now + 700; this.#checkLight(); }
-    return true;
+    const fresh = this.fresh;
+    this.fresh = false;
+    return fresh;
   }
-  #checkLight() {
-    this.thumb2d.drawImage(this.video, 0, 0, 16, 16);
-    const d = this.thumb2d.getImageData(0, 0, 16, 16).data;
-    let sum = 0;
-    for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-    this.light = sum / 256;
+  #send(v, now) {
+    const k = Math.min(1, LONG_SIDE / Math.max(v.videoWidth, v.videoHeight));
+    const width = Math.round(v.videoWidth * k), height = Math.round(v.videoHeight * k);
+    if (this.shot.width !== width || this.shot.height !== height) { this.shot.width = width; this.shot.height = height; }
+    this.shot2d.drawImage(v, 0, 0, width, height);
+    const { data } = this.shot2d.getImageData(0, 0, width, height);
+    if (now > (this.lightAt ?? 0)) { this.lightAt = now + 700; this.#checkLight(data); }
+    this.busy = true;
+    this.sentAt = now;
+    this.worker.postMessage({ type: 'frame', buffer: data.buffer, width, height, at: now }, [data.buffer]);
+  }
+  #checkLight(d) {
+    let sum = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4 * 97, n++) sum += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    this.light = sum / n;
     this.dark = this.light < 28;
   }
 }

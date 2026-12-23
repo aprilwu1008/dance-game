@@ -1,7 +1,7 @@
 import { createStage, COLORS } from './stage.js';
 import { FINISH, FULL_BPM, FULL_SONG, MOVES, NEUTRAL, PRACTICE_BPM, SECTIONS, TEACH_BPM, keyPose, lerpPose } from './moves.js';
 import { Judge, LM, PASS, advice, average, limbAngles, matchPose } from './scoring.js';
-import { PoseTracker } from './pose.js';
+import { IOS, PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
 import { Clip } from './video.js';
@@ -10,7 +10,7 @@ import { fakeLandmarks, simPose } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const sim = new URLSearchParams(location.search).get('sim');
-const LATENCY = sim ? 0 : 0.08; // 鏡頭畫面大約慢這麼多秒
+const LATENCY = sim ? 0 : 0.11; // 鏡頭加上背景辨識，大約慢這麼多秒
 const MAX_TRIES = 5;
 
 const video = document.querySelector('video');
@@ -27,7 +27,15 @@ class Stopped extends Error {}
 
 // ---- 每個畫格 ----
 let landmarks = null, angles = null, attract = 0;
+let drawnAt = performance.now(), drawn = 0;
+// 萬一畫面真的停住，給玩家一個按鈕重來，不要只剩一張不會動的圖
+setInterval(() => {
+  const stuck = !!run && !document.hidden && performance.now() - drawnAt > 4000;
+  $('stuck').hidden = !stuck;
+}, 1000);
 stage.onFrame = (dt) => {
+  drawnAt = performance.now();
+  drawn++;
   if (!run) { idleCoach(dt); return; }
   guardSound();
   if (paused) return;
@@ -56,7 +64,7 @@ function guardCamera() {
 function readPlayer() {
   if (!sim) guardCamera();
   if (sim) landmarks = fakeLandmarks(run.simPose ?? simPose(sim, view.pose), 640, 480);
-  else if (tracker.update() || tracker.recovering) landmarks = tracker.landmarks;
+  else { tracker.update(); landmarks = tracker.landmarks; }
   const width = sim ? 640 : tracker.width, height = sim ? 480 : tracker.height;
   angles = limbAngles(landmarks, width, height);
   view.player = { landmarks, width, height, sim: !!sim, match: run.target && angles ? matchPose(run.target, angles, upperOnly) : null };
@@ -89,10 +97,23 @@ function loop(fn) {
 const wait = (sec) => { let t = 0; return loop((dt) => ((t += dt) >= sec ? true : undefined)); };
 
 const voice = new Voice((talking) => song?.duck(talking));
+// iPhone 一朗讀語音，就會讓鏡頭和畫面卡住（Safari、Chrome 都會），所以改用提示音和文字
+voice.silent = IOS;
+if (IOS) {
+  $('opt-voice').checked = false;
+  $('opt-voice').disabled = true;
+  $('voice-label').textContent = '語音提示（iPhone 會卡住鏡頭，改用提示音）';
+}
 function say(text, options) {
   if (!options?.chatter) $('live').textContent = text;
   voice.enabled = $('opt-voice').checked;
-  return voice.say(text, options);
+  const waiting = options?.chatter && voice.busy;
+  const spoken = voice.say(text, options);
+  if (IOS && !waiting && text) {
+    song?.cue(/換你跳/.test(text) ? 'go' : /學會了|太棒|很好|漂亮|就是這樣|讚/.test(text) ? 'good' : 'hint');
+    if (text.length <= 12 && run) stage.pop(text, true); // 長句已經寫在上方
+  }
+  return spoken;
 }
 const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
 const PRAISE = ['太棒了！', '很好！', '漂亮！', '就是這樣！', '讚喔！'];
@@ -616,10 +637,11 @@ $('btn-test').onclick = () => {
   song ??= new Song();
   song.unlock().catch(() => {});
   song.start(FULL_BPM, (i) => (i < 1 ? 'B' : null));
-  say('嗨！聽得到音樂和我的聲音嗎？', { now: true });
+  say(IOS ? '有聽到音樂嗎？' : '嗨！聽得到音樂和我的聲音嗎？', { now: true });
   $('test-note').hidden = false;
 };
 $('sound').onclick = () => { song?.unlock().catch(() => {}); say('聽得到了嗎？我們繼續', { now: true }); };
+$('stuck').onclick = () => location.reload();
 $('btn-pause').onclick = () => togglePause();
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && run) stop();
@@ -632,15 +654,17 @@ show('home');
 if (new URLSearchParams(location.search).has('debug')) {
   const box = Object.assign(document.createElement('pre'), { id: 'debug' });
   document.body.append(box);
-  let last = 0;
+  let last = 0, lastDrawn = 0;
   setInterval(() => {
     const t = tracker.stream?.getVideoTracks()[0], n = tracker.frames ?? 0;
     box.textContent = [
+      `第 6 版 畫面 ${drawn - lastDrawn}fps`,
       `鏡頭 ${t ? `${t.readyState}${t.muted ? ' 中斷' : ''}` : '未開'} ${video.paused ? '暫停' : '播放'} ${n - last}fps ${tracker.width}x${tracker.height}`,
-      `重連 ${tracker.recoveries} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
+      `重連 ${tracker.recoveries} 重啟 ${tracker.restarts} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
       `音樂 ${song?.ctx.state ?? '-'} 語音 ${globalThis.speechSynthesis ? speechSynthesis.getVoices().length : '不支援'} ${voice.busy ? '說話中' : ''}`,
     ].join('\n');
     last = n;
+    lastDrawn = drawn;
   }, 1000);
 }
 if (sim) voice.log = [];

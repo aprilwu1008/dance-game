@@ -14,6 +14,7 @@ export class Voice {
   constructor(onTalk) {
     this.onTalk = onTalk; // 說話時把音樂壓低
     this.enabled = true;
+    this.silent = false; // 不朗讀，只留看字的時間
     this.busyUntil = 0;
   }
   get supported() { return !!synth; }
@@ -21,13 +22,14 @@ export class Voice {
 
   // chatter：可有可無的應援，老師正在講話時就略過，不打斷教學
   say(text, { chatter = false, now = false } = {}) {
-    if (!this.enabled || !text || (chatter && this.busy)) return false;
+    if (!text || (chatter && this.busy)) return false;
     this.log?.push(text);
     // 有些手機不會回報「講完了」，用字數估時間，避免音樂一直被壓低
     const ms = 700 + text.length * 210;
     this.busyUntil = performance.now() + ms;
-    this.onTalk(true);
     clearTimeout(this.done);
+    if (!this.enabled || this.silent) return false;
+    this.onTalk(true);
     this.done = setTimeout(() => this.#finish(), ms + 1500);
     if (!synth) return false;
     const u = (this.current = new SpeechSynthesisUtterance(text)); // 保留參照，避免被回收而中斷
@@ -52,7 +54,7 @@ export class Voice {
   stop() {
     clearTimeout(this.next);
     this.current = null;
-    synth?.cancel();
+    if (!this.silent) synth?.cancel();
     this.#finish();
   }
 }

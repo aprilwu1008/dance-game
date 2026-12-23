@@ -20,8 +20,8 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--blue); outl
 #hud button { background: rgb(28 26 39 / .82); border-color: transparent; }
 #hud button:hover { background: var(--ink); }
 
-#sound { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; font-size: 1.5rem; background: var(--yellow); color: var(--ink); border-color: var(--ink); white-space: nowrap; }
-#sound:hover { background: #ffe07a; }
+#sound, #stuck { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; font-size: 1.5rem; background: var(--yellow); color: var(--ink); border-color: var(--ink); white-space: nowrap; }
+#sound:hover, #stuck:hover { background: #ffe07a; }
 
 #panel { position: fixed; right: 0; bottom: 0; width: 50%; height: 100%; display: flex; overflow-y: auto; background: var(--ink); z-index: 1;
   padding: 24px clamp(20px, 5vw, 72px); }

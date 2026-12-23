@@ -20,6 +20,7 @@
   <button id="btn-quit" type="button">離開</button>
 </nav>
 
+<button id="stuck" type="button" hidden>畫面停住了，點一下重新開始</button>
 <button id="sound" type="button" hidden>點一下，打開聲音</button>
 
 <main id="panel">
@@ -35,7 +36,7 @@
     <button data-go="dance" type="button">我會了，直接跳</button>
     <button data-go="watch" type="button">只看示範，不開鏡頭</button>
     <label><input id="opt-upper" type="checkbox"> 空間不夠，只跳上半身</label>
-    <label><input id="opt-voice" type="checkbox" checked> 語音提示</label>
+    <label><input id="opt-voice" type="checkbox" checked> <span id="voice-label">語音提示</span></label>
     <button id="btn-test" type="button">先測試聲音</button>
     <p id="test-note" hidden>聽不到的話：調大媒體音量，並確認不是在 LINE 或 Facebook 裡面開啟。</p>
     <small>鏡頭影像只在你的裝置上處理，不會上傳或錄影。選 YouTube 歌曲時會連到 YouTube 播放影片。跳之前先清出左右各一大步的空間。</small>

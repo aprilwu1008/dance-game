@@ -98,6 +98,15 @@ export class Song {
   }
   pause() { return this.ctx.suspend(); }
   resume() { return this.ctx.resume(); }
+  // 不能朗讀時的提示音：go = 換你跳、good = 稱讚、hint = 看文字
+  cue(kind) {
+    if (this.silent) return;
+    const notes = { go: [76, 76, 83], good: [72, 76, 79, 84], hint: [79] }[kind];
+    const keep = this.out;
+    this.out = this.master;
+    notes.forEach((n, i) => this.#tone(this.ctx.currentTime + 0.02 + i * 0.09, n, 0.16, 'triangle', 0.5, 6000));
+    this.out = keep;
+  }
   duck(on) { this.master.gain.setTargetAtTime(on ? DUCKED : LOUD, this.ctx.currentTime, 0.08); }
 
   #schedule() {

@@ -4,6 +4,8 @@ import { Judge, LM, PASS, advice, average, limbAngles, matchPose } from './scori
 import { PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
+import { Clip } from './video.js';
+import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, nearestKey, videoPose } from './idol.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
@@ -13,7 +15,8 @@ const MAX_TRIES = 5;
 
 const video = document.querySelector('video');
 const tracker = new PoseTracker(video);
-const stage = await createStage(video);
+const stage = await createStage(video, $('clip'));
+const clip = new Clip($('clip'));
 const view = stage.view;
 let song = null;
 let upperOnly = false;
@@ -79,16 +82,16 @@ const CHEER = ['加油！', '沒關係！', '跟著我！'];
 
 // 音樂被系統中斷時自動接回；接不回來就請玩家點一下螢幕
 function guardSound() {
-  const blocked = !!song && song.silent && !paused;
+  const blocked = !!song && song.silent && !paused && !stage.clip; // 播 YouTube 時不需要自己的音樂
   if (blocked && performance.now() - (guardSound.at ?? 0) > 1000) { guardSound.at = performance.now(); song.resume().catch(() => {}); }
   guardSound.since = blocked ? guardSound.since ?? performance.now() : null;
   $('sound').hidden = !(blocked && performance.now() - guardSound.since > 1200);
 }
 // 跳到一半走出鏡頭，老師會開口叫人
 let lostFor = 0;
-function noticeMissing(dt) {
+function noticeMissing(dt, aloud = true) {
   lostFor = landmarks ? 0 : lostFor + dt;
-  if (lostFor > 2.5) { lostFor = -4; stage.pop('我看不到你', false); say('我看不到你，回到鏡頭前面來'); }
+  if (lostFor > 2.5) { lostFor = -4; stage.pop('我看不到你', false); if (aloud) say('我看不到你，回到鏡頭前面來'); }
 }
 function clearView() {
   Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL });
@@ -96,6 +99,7 @@ function clearView() {
 function show(id) {
   $('hud').hidden = !!id;
   stage.menu = !!id;
+  if (id) stage.clip = false;
   stage.layout();
   $('panel').hidden = !id;
   for (const s of ['home', 'card']) $(s).hidden = s !== id;
@@ -319,20 +323,21 @@ function raised(s) {
   return wr.visibility >= 0.5 && wr.y < landmarks[LM.head].y && wr.y < sh.y;
 }
 
-function report(events) {
+function report(events, parts = Object.entries(MOVES).map(([id, m]) => ({ id, ...m })), goal = 80) {
   const total = Math.round(average(events) * 100);
-  const rows = Object.keys(MOVES).map((id) => {
+  const rows = parts.map(({ id, name, tip }) => {
     const own = events.filter((e) => e.move === id);
-    return { id, name: MOVES[id].name, score: Math.round(average(own) * 100), own };
+    return { id, name, fallback: tip, score: Math.round(average(own) * 100), own };
   });
-  const weak = rows.filter((r) => r.score < 80).sort((a, b) => a.score - b.score).slice(0, 3);
-  for (const r of weak) r.tip = advice(r.own) || MOVES[r.id].tip;
+  const weak = rows.filter((r) => r.score < goal).sort((a, b) => a.score - b.score).slice(0, 3);
+  for (const r of weak) r.tip = advice(r.own) || r.fallback;
   const title = total >= 85 ? `${total} 分，跳得很好！` : total >= 65 ? `${total} 分，你跳完了！` : `${total} 分，再練一下會更好`;
   const text = weak.length ? `先練「${weak.map((r) => r.name).join('」「')}」，進步最快。` : '每個動作都到位了，換個朋友來挑戰吧。';
   return { title, text, list: rows, weak: weak.map((r) => r.id) };
 }
 
 // ---- 主流程 ----
+const HELLO = '嗨！我是你的舞蹈老師。退後一點，讓我看到你的全身。';
 async function learn() {
   for (const s of SECTIONS) {
     await teach(s.moves, s.title);
@@ -362,7 +367,129 @@ async function perform() {
     if (pick === 'left') { if (canPractice) await teach(r.weak, '加強'); else await learn(); }
   }
 }
+// ---- YouTube 歌曲 ----
+function clipView(title, sub = '') {
+  stage.clip = true;
+  stage.layout();
+  view.color = COLORS.B;
+  view.title = title;
+  view.sub = sub;
+}
+// 等老師講完再播影片，兩種聲音才不會互相打斷
+async function tell(text) {
+  say(text);
+  await wait(0.4);
+  await loop(() => (voice.busy && !run.skip ? undefined : true));
+}
+// 播放一段影片；scored 時依影片時間評分，回傳各拍點結果
+async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
+  const judge = new Judge(60 * rate, upperOnly), all = [];
+  if (scored) for (const k of KEYS) if (k.t > from && k.t < to) judge.add(k.t, k.pose, k.part);
+  const start = Math.max(0, from - 0.4 * rate);
+  let begun = false, waited = 0, group = [], stuck = 0;
+  run.clipOn = true;
+  clip.play(start, rate);
+  const sub = view.sub;
+  await loop((dt) => {
+    if (clip.error) throw clip.error;
+    const t = clip.time;
+    if (!begun) {
+      waited += dt;
+      // 有些手機第一次一定要親手點影片才會出聲
+      if (waited > 2.5) view.sub = '請點一下影片，開始播放';
+      if (!clip.playing || t < start - 0.3 || t > start + 2) return run.skip ? true : undefined;
+      begun = true;
+      view.sub = sub;
+    }
+    stuck = clip.playing ? 0 : stuck + dt;
+    if (stuck > 2.5) view.sub = '影片停住了，點一下影片繼續';
+    view.pose = videoPose(t);
+    const k = nearestKey(t, 0.45);
+    if (cues && k) view.sub = k.cue;
+    run.target = scored && k ? k.pose : null;
+    if (scored) {
+      noticeMissing(dt, false);
+      judge.feed(t - LATENCY * rate, angles);
+      collect(judge.settle(t));
+    }
+    return run.skip || clip.ended || t >= to ? true : undefined;
+  });
+  clip.pause();
+  run.clipOn = false;
+  collect(judge.settle(Infinity));
+  run.target = null;
+  return all;
+
+  function collect(done) {
+    for (const e of done) {
+      all.push(e); group.push(e);
+      if (group.length < 3) continue;
+      const s = average(group);
+      stage.pop(s >= 0.8 ? '太棒了！' : s >= VIDEO_PASS ? '不錯！' : '跟上來！', s >= VIDEO_PASS);
+      group = [];
+    }
+    if (done.length) view.score = `${Math.round(average(all) * 100)} 分`;
+  }
+}
+// 每一小段：半速看一次，再跟著跳；過關或試滿 3 次就往下
+async function teachClip(parts) {
+  $('btn-skip').hidden = false;
+  let opener = '站得很好！';
+  for (const [i, p] of parts.entries()) {
+    run.skip = false;
+    const step = `第 ${i + 1}/${parts.length} 段`;
+    clipView(p.name, p.tip);
+    view.score = step;
+    await tell(`${opener}${p.name}。${p.tip}。先看我跳`);
+    opener = '';
+    await playClip(p.from, p.to, 0.5);
+    for (let tries = 1; tries <= 3 && !run.skip; tries++) {
+      view.sub = '換你跟著跳';
+      await tell(tries === 1 ? '換你跳！' : '再來一次！');
+      const events = await playClip(p.from, p.to, 0.5, { scored: true });
+      if (run.skip) break;
+      const pass = average(events) >= VIDEO_PASS;
+      if (pass) { stage.pop('學會了！', true); stage.burst(); opener = '學會了！下一段，'; break; }
+      const hint = advice(events) || p.tip;
+      view.sub = hint;
+      view.score = step;
+      await tell(`${tries < 3 ? '差一點！' : '先往下學，等一下再練。'}${hint}`);
+    }
+  }
+  run.skip = false;
+  $('btn-skip').hidden = true;
+}
+async function danceClip(rate) {
+  clipView(rate < 1 ? '慢一點，跳整首' : '原速，跳整首', '看影片，準備開始');
+  view.score = null;
+  await tell(rate < 1 ? '放慢一點，跳整首。準備好就開始' : '原速跳整首。準備，開始');
+  return playClip(0, VIDEO_END, rate, { scored: true });
+}
+async function performClip(rate) {
+  for (;;) {
+    const r = report(await danceClip(rate), PARTS, 70);
+    const slow = rate < 1;
+    const pick = await card({ ...r, right: slow ? '用原速跳' : '再跳一次', left: r.weak.length ? '練習弱的段落' : '從頭學一遍' });
+    if (pick === 'right') { rate = 1; continue; }
+    await teachClip(r.weak.length ? PARTS.filter((p) => r.weak.includes(p.id)) : PARTS);
+    rate = 0.75;
+  }
+}
+// 載入影片並先播一次。人還在螢幕旁邊，需要點影片時才點得到
+async function previewClip(full) {
+  clipView('載入影片', '連到 YouTube，請等一下');
+  await clip.load(VIDEO_ID);
+  if (!run || run.dead) throw new Stopped();
+  run.skip = false;
+  $('btn-skip').hidden = !full;
+  clipView('先看一次', full ? '看完就開始學，也可以按跳過' : '');
+  await playClip(0, full ? VIDEO_END : 0.8, 1, { cues: false });
+  run.skip = false;
+  $('btn-skip').hidden = true;
+}
+
 async function start(kind) {
+  const idol = document.querySelector('[name=song]:checked').value === 'idol';
   const me = (run = { camera: false, dead: false, fail() {} });
   upperOnly = $('opt-upper').checked;
   paused = false;
@@ -372,20 +499,25 @@ async function start(kind) {
     song ??= new Song();
     song.unlock().catch(() => {});
     // 一定要在點按鈕的當下說第一句，手機才會放行後面的語音
-    say(kind === 'watch' ? '先看我跳一次' : '嗨！我是你的舞蹈老師。退後一點，讓我看到你的全身。', { now: true });
+    // YouTube 歌曲會先播影片，開場白留到站位時再說
+    say(idol ? '先看一次影片' : kind === 'watch' ? '先看我跳一次' : HELLO, { now: true });
     lostFor = 0;
     show(null);
     clearView();
     $('btn-skip').hidden = true;
     navigator.wakeLock?.request('screen').then((l) => { if (me.dead) l.release(); else lock = l; }).catch(() => {});
+    if (idol) await previewClip(kind !== 'dance');
     if (kind === 'watch') {
-      for (;;) {
-        await dance(FULL_SONG, FULL_BPM, { scored: false, title: '看一次示範' });
+      for (let again = false; ; again = true) {
+        if (!idol) await dance(FULL_SONG, FULL_BPM, { scored: false, title: '看一次示範' });
+        else if (again) await previewClip(true);
         if (await card({ title: '看完了，換你試試', right: '再看一次', left: '開鏡頭開始學' }) === 'left') { kind = 'learn'; break; }
         me.camera = false;
       }
     }
     if (!sim) {
+      stage.clip = false;
+      stage.layout();
       view.title = '打開鏡頭';
       view.sub = '請在瀏覽器跳出的視窗按「允許」';
       await tracker.openCamera();
@@ -396,7 +528,14 @@ async function start(kind) {
       if (me.dead) throw new Stopped();
     }
     me.camera = true;
+    stage.clip = false;
+    stage.layout();
+    if (idol) say(HELLO);
     await calibrate();
+    if (idol) {
+      if (kind === 'learn') await teachClip(PARTS);
+      await performClip(kind === 'learn' ? 0.75 : 1);
+    }
     if (kind === 'learn') await learn();
     await perform();
   } catch (e) {
@@ -413,6 +552,7 @@ function stop() {
   run = null;
   if (me) { me.dead = true; me.fail(new Stopped()); }
   song?.stop();
+  clip.pause();
   voice.stop();
   $('sound').hidden = true;
   tracker.closeCamera();
@@ -427,6 +567,7 @@ function failed(e) {
     NotFoundError: ['找不到鏡頭', '請接上鏡頭，或換成手機、筆電再試一次。'],
     NotReadableError: ['鏡頭正在被使用', '請關掉其他使用鏡頭的程式（例如視訊會議），再試一次。'],
     InsecureContext: ['這個網址不能用鏡頭', '請改用 https 開頭的網址。'],
+    VideoError: ['影片播不出來', '可能是網路、廣告阻擋程式，或作者關閉了嵌入。可以再試一次，或回首頁改選入門舞曲。'],
     ModelError: ['動作辨識載入失敗', '請確認網路連線，再試一次。'],
   }[e.name] ?? ['出了一點問題', '請重新整理頁面再試一次。'];
   $('card-title').textContent = title;
@@ -443,6 +584,7 @@ function togglePause(on = !paused) {
   if (!run || on === paused) return;
   paused = on;
   $('btn-pause').textContent = on ? '繼續' : '暫停';
+  if (stage.clip) { if (on) clip.pause(); else if (run.clipOn) clip.resume(); }
   if (on) { voice.stop(); song.pause(); stage.pop('暫停中', false, true); } else { song.resume(); stage.popText.setAlpha(0); }
 }
 
@@ -467,4 +609,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && $('
 view.color = COLORS.A;
 show('home');
 if (sim) voice.log = [];
-if (sim) window.__dance = { voice, view, stage, song: () => song, run: () => run, tracker };
+if (sim) window.__dance = { voice, clip, view, stage, song: () => song, run: () => run, tracker };

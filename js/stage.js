@@ -8,9 +8,11 @@ const FONT = '"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif';
 const sideColor = (i) => (i % 4 < 2 ? LEFT : RIGHT);
 
 export class Stage extends Phaser.Scene {
-  constructor(video) {
+  constructor(video, clipBox) {
     super('stage');
     this.video = video;
+    this.clipBox = clipBox;
+    this.clip = false; // 示範區改放 YouTube 影片
     // 由流程控制的畫面狀態
     this.view = { pose: NEUTRAL, color: COLORS.I, count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0 };
   }
@@ -32,8 +34,9 @@ export class Stage extends Phaser.Scene {
   layout() {
     const W = this.scale.width, H = this.scale.height, dpr = window.__dpr;
     this.wide = W > H;
-    this.coach = this.wide ? { x: 0, y: 0, w: W / 2, h: H } : { x: 0, y: 0, w: W, h: H * (this.menu ? 0.38 : 0.5) };
-    this.me = this.wide ? { x: W / 2, y: 0, w: W / 2, h: H } : { x: 0, y: H / 2, w: W, h: H / 2 };
+    this.coach = this.wide ? { x: 0, y: 0, w: W / 2, h: H } : { x: 0, y: 0, w: W, h: H * (this.menu ? 0.38 : this.clip ? 0.58 : 0.5) };
+    const mine = this.menu || !this.clip ? 0.5 : 0.42;
+    this.me = this.wide ? { x: W / 2, y: 0, w: W / 2, h: H } : { x: 0, y: H * (1 - mine), w: W, h: H * mine };
     const u = (this.u = Math.min(this.coach.w, this.coach.h * 1.1) / 100);
     const pad = u * 4;
     this.titleText.setFontSize(u * 9).setPosition(pad, pad * 0.8);
@@ -42,9 +45,21 @@ export class Stage extends Phaser.Scene {
     this.nextText.setFontSize(u * 4.6);
     this.scoreText.setFontSize(u * 8).setPosition(this.me.x + pad, this.me.y + pad);
     this.popText.setFontSize(u * 11).setPosition(this.me.x + this.me.w / 2, this.me.y + this.me.h * 0.86);
+    this.placeClip(dpr);
     const s = this.video.parentElement.style;
     s.left = `${this.me.x / dpr}px`; s.top = `${this.me.y / dpr}px`;
     s.width = `${this.me.w / dpr}px`; s.height = `${this.me.h / dpr}px`;
+  }
+  // YouTube 規定播放器不能被遮住：文字放在影片上方的橫條
+  placeClip(dpr) {
+    const on = this.clip && !this.menu;
+    this.clipBox.classList.toggle('off', !on);
+    if (!on) return;
+    const bar = 120;
+    this.titleText.setFontSize((this.wide ? 30 : 24) * dpr).setPosition(16 * dpr, 14 * dpr);
+    this.subText.setFontSize((this.wide ? 22 : 19) * dpr).setPosition(16 * dpr, (this.wide ? 58 : 66) * dpr).setWordWrapWidth(this.coach.w - 32 * dpr, true);
+    const s = this.clipBox.style;
+    s.left = '0px'; s.top = `${bar}px`; s.width = `${this.coach.w / dpr}px`; s.height = `${this.coach.h / dpr - bar}px`;
   }
   update(_, dt) {
     this.onFrame?.(dt);
@@ -72,17 +87,18 @@ export class Stage extends Phaser.Scene {
     const k = Math.min(1, dt / 180);
     this.color.setTo(...['red', 'green', 'blue'].map((c) => this.color[c] + (to[c] - this.color[c]) * k));
     bg.clear().fillStyle(this.color.color).fillRect(coach.x, coach.y, coach.w, coach.h);
+    const clip = this.clip && !this.menu;
     const floorY = coach.h * (v.next ? 0.83 : 0.9);
-    bg.fillStyle(INK, 0.28).fillEllipse(coach.w / 2, floorY + u, u * (54 + v.pulse * 5), u * 9);
+    if (!clip) bg.fillStyle(INK, 0.28).fillEllipse(coach.w / 2, floorY + u, u * (54 + v.pulse * 5), u * 9);
 
-    set(this.titleText, v.title); set(this.subText, v.sub); set(this.countText, v.count);
+    set(this.titleText, v.title); set(this.subText, v.sub); set(this.countText, clip ? '' : v.count);
     this.countText.setScale(1 + v.pulse * 0.06);
     set(this.scoreText, v.score == null ? '' : String(v.score));
 
     g.clear();
     const top = this.subText.text ? this.subText.y + this.subText.height : u * 6;
     const size = Math.min((floorY - top - u * 2) * 0.86, coach.w * 0.72);
-    this.figure(g, v.pose, coach.w / 2, floorY, size, v.pulse);
+    if (!clip) this.figure(g, v.pose, coach.w / 2, floorY, size, v.pulse);
 
     if (v.next) {
       const h = u * 13, w = Math.min(coach.w - u * 8, u * 62), x = u * 4, y = coach.h - h - u * 2;
@@ -152,10 +168,10 @@ export class Stage extends Phaser.Scene {
 }
 function set(t, s) { if (t.text !== s) t.setText(s); }
 
-export function createStage(video) {
+export function createStage(video, clipBox) {
   const size = () => { window.__dpr = Math.min(window.devicePixelRatio || 1, 2); return [innerWidth * window.__dpr, innerHeight * window.__dpr].map(Math.round); };
   const [width, height] = size();
-  const stage = new Stage(video);
+  const stage = new Stage(video, clipBox);
   const ready = new Promise((r) => { stage.onReady = r; });
   const game = new Phaser.Game({
     type: Phaser.AUTO, parent: 'stage', transparent: true, banner: false, audio: { noAudio: true },

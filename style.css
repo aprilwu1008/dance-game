@@ -5,6 +5,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
   font-family: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
 #stage { position: fixed; inset: 0; pointer-events: none; }
 #stage canvas { display: block; }
+#clip { position: fixed; background: #000; }
+#clip.off { visibility: hidden; width: 200px; height: 200px; left: 0; top: 0; pointer-events: none; }
+#clip iframe { display: block; width: 100%; height: 100%; border: 0; }
 #camera { position: fixed; overflow: hidden; background: #34313f; }
 #camera video { position: absolute; height: 100%; left: 50%; transform: translateX(-50%) scaleX(-1); filter: brightness(.72); }
 
@@ -35,6 +38,12 @@ p { margin: 0 0 6px; font-size: clamp(1.05rem, 1.6vw, 1.4rem); line-height: 1.6;
 #panel button.main::after { background: #f0563d; }
 label { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 1.05rem; }
 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--yellow); }
+fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+fieldset label { padding: 10px 14px; border-radius: 12px; background: rgb(255 243 220 / .08); cursor: pointer; line-height: 1.4; }
+fieldset label:has(:checked) { background: rgb(255 212 59 / .2); box-shadow: inset 0 0 0 2px var(--yellow); }
+fieldset b { display: block; }
+input[type=radio] { width: 22px; height: 22px; flex: none; accent-color: var(--yellow); }
 small { font-size: .95rem; line-height: 1.6; opacity: .85; }
 ol { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 8px; }
 ol:empty { display: none; }

@@ -25,7 +25,7 @@ export function limbAngles(landmarks, width, height) {
 // 左右不同的肢段（例如單腳點地）加重計分，做反邊才會被抓到
 const partner = (i) => i ^ 2;
 const limbWeight = (target, i) => {
-  const uneven = Math.abs(angleDiff(target[i], target[partner(i)]));
+  const uneven = target[partner(i)] == null ? 0 : Math.abs(angleDiff(target[i], target[partner(i)]));
   return 0.15
     + Math.min(1, Math.abs(angleDiff(target[i], NEUTRAL[i])) / 60)
     + 1.5 * Math.min(1, isLeg(i) ? Math.max(0, uneven - 10) / 15 : uneven / 90);
@@ -40,7 +40,7 @@ function limbScore(err, i) {
 export function matchPose(target, angles, upperOnly = false) {
   let sum = 0, weight = 0;
   const limbs = LIMBS.map((_, i) => {
-    if (upperOnly && isLeg(i)) return null;
+    if (target[i] == null || (upperOnly && isLeg(i))) return null;
     const w = limbWeight(target, i);
     const seen = angles?.[i] != null;
     // 手看不到算沒做到；腳偶爾被擋住則不計

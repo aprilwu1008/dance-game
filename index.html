@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- connect-src 只放行載入模型的網域：影像與 MediaPipe 的使用統計都送不出去 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://www.youtube.com; frame-src https://www.youtube-nocookie.com; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:">
 <title>一首歌學會跳舞</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -12,6 +12,7 @@
 <body>
 <div id="camera"><video playsinline muted></video></div>
 <div id="stage" aria-hidden="true"></div>
+<div id="clip" class="off"></div>
 
 <nav id="hud" hidden>
   <button id="btn-skip" type="button">跳過</button>
@@ -24,7 +25,12 @@
 <main id="panel">
   <section id="home">
     <h1>一首歌<br>學會跳舞</h1>
-    <p>8 個動作，先慢慢學，再跳完整首。打開鏡頭，退後到全身入鏡就能開始。</p>
+    <p>選一首歌，先慢慢學，再跳完整首。</p>
+    <fieldset>
+      <legend>選歌</legend>
+      <label><input type="radio" name="song" value="basic" checked> <span><b>入門舞曲</b>8 個動作，約 1 分鐘</span></label>
+      <label><input type="radio" name="song" value="idol"> <span><b>アイドル / YOASOBI</b>進階，約 25 秒，由 YouTube 播放</span></label>
+    </fieldset>
     <button class="main" data-go="learn" type="button">從頭開始學</button>
     <button data-go="dance" type="button">我會了，直接跳</button>
     <button data-go="watch" type="button">只看示範，不開鏡頭</button>
@@ -32,7 +38,7 @@
     <label><input id="opt-voice" type="checkbox" checked> 語音提示</label>
     <button id="btn-test" type="button">先測試聲音</button>
     <p id="test-note" hidden>聽不到的話：調大媒體音量，並確認不是在 LINE 或 Facebook 裡面開啟。</p>
-    <small>影像只在你的裝置上處理，不會上傳或錄影。跳之前先清出左右各一大步的空間。</small>
+    <small>鏡頭影像只在你的裝置上處理，不會上傳或錄影。選 YouTube 歌曲時會連到 YouTube 播放影片。跳之前先清出左右各一大步的空間。</small>
   </section>
   <section id="card" hidden>
     <h2 id="card-title" tabindex="-1"></h2>

@@ -18,6 +18,7 @@ export class Stage extends Phaser.Scene {
     this.video = video;
     this.clipBox = clipBox;
     this.mode = 'demo'; // 影片模式的版面，見 stack()
+    this.steps = false; // 下方有切換片段的按鈕
     this.clip = false; // 示範區改放 YouTube 影片
     // 由流程控制的畫面狀態
     this.view = { pose: NEUTRAL, color: COLORS.I, count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0 };
@@ -51,25 +52,25 @@ export class Stage extends Phaser.Scene {
     this.countText.setFontSize(u * 72).setPosition(this.coach.w / 2, this.coach.h * 0.56);
     this.nextText.setFontSize(u * 4.6);
     this.scoreText.setFontSize(u * 8).setPosition(this.me.x + pad, this.me.y + pad);
-    this.popText.setFontSize(u * 11).setPosition(this.me.x + this.me.w / 2, this.me.y + this.me.h * 0.86);
+    this.popText.setFontSize(u * 11).setPosition(this.me.x + this.me.w / 2, this.me.y + this.me.h * (this.steps ? 0.72 : 0.86));
     this.placeClip(dpr);
     const s = this.video.parentElement.style;
     s.left = `${this.me.x / dpr}px`; s.top = `${this.me.y / dpr}px`;
     s.width = `${this.me.w / dpr}px`; s.height = `${this.me.h / dpr}px`;
   }
   // 影片模式的三種版面（上／下）：
-  // demo 看示範：影片／小人　turn 分段練習：小人（影片縮小播音樂）／鏡頭　full 跳整首：影片／鏡頭（小人在角落）
+  // demo 看示範：影片／小人　turn 分段學習：小人／鏡頭（不放影片）　full 跳整首：影片／鏡頭（小人在角落）
   stack(W, H, dpr) {
     const { coach, me } = this, min = MIN_CLIP * dpr, seek = SEEK * dpr;
     const bar = BAR * dpr;
     if (this.mode === 'turn') {
       if (!this.wide) {
-        coach.h = Math.max(bar + seek + min, H * 0.55);
+        coach.h = H * 0.52;
         Object.assign(me, { y: coach.h, h: H - coach.h });
       }
-      this.film = { x: coach.w - min, y: coach.h - min, w: min, h: min };
-      this.seekAt = { x: coach.w - min, y: coach.h - min - seek, w: min };
-      this.band = { x: 0, y: bar, w: coach.w - min, h: coach.h - bar };
+      const foot = this.wide ? 60 * dpr : 0; // 橫拿時下面有切換片段的按鈕
+      this.seekAt = { x: 0, y: coach.h - seek - foot, w: coach.w };
+      this.band = { x: 0, y: bar, w: coach.w, h: coach.h - bar - seek - foot };
       return;
     }
     if (!this.wide) {
@@ -88,7 +89,7 @@ export class Stage extends Phaser.Scene {
   // YouTube 規定播放器不能被遮住：標題放影片上方，說明放影片下方（橫拿時在標題右邊）
   placeClip(dpr) {
     const on = this.clip && !this.menu;
-    this.clipBox.classList.toggle('off', !on);
+    this.clipBox.classList.toggle('off', !on || this.mode === 'turn');
     this.seekBar.hidden = !on;
     if (!on) return;
     this.titleText.setFontSize(21 * dpr).setPosition(16 * dpr, 14 * dpr);
@@ -98,9 +99,9 @@ export class Stage extends Phaser.Scene {
     if (this.mode === 'full') this.popText.setX((this.me.x + this.band.x) / 2); // 不蓋到角落的小人
     const s = this.clipBox.style;
     const f = this.film, b = this.seekBar.style;
-    const inset = this.mode === 'turn' ? 8 : 24; // 避開手機邊緣的返回手勢
+    const inset = 24; // 避開手機邊緣的返回手勢
     b.left = `${this.seekAt.x / dpr + inset}px`; b.top = `${this.seekAt.y / dpr}px`; b.width = `${this.seekAt.w / dpr - inset * 2}px`;
-    s.left = `${f.x / dpr}px`; s.top = `${f.y / dpr}px`; s.width = `${f.w / dpr}px`; s.height = `${f.h / dpr}px`;
+    if (this.mode !== 'turn') Object.assign(s, { left: `${f.x / dpr}px`, top: `${f.y / dpr}px`, width: `${f.w / dpr}px`, height: `${f.h / dpr}px` });
   }
   // 說明接在分數（橫拿時是標題）右邊，寬度跟著變
   placeSub() {

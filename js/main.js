@@ -5,11 +5,12 @@ import { IOS, PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
 import { Clip } from './video.js';
+import { PracticeClock } from './clock.js';
 import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoNote, demoPose, nearestKey } from './idol.js';
 import { bodyAt } from './idol-motion.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
-const VERSION = 13; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
+const VERSION = 14; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
 const $ = (id) => document.getElementById(id);
 const sim = new URLSearchParams(location.search).get('sim');
 const LATENCY = sim ? 0 : 0.11; // 鏡頭加上背景辨識，大約慢這麼多秒
@@ -19,6 +20,8 @@ const video = document.querySelector('video');
 const tracker = new PoseTracker(video);
 const stage = await createStage(video, $('clip'), $('seek'));
 const clip = new Clip($('clip'));
+const practice = new PracticeClock(() => song);
+let source = clip; // 〈アイドル〉目前的時間來源：影片，或分段學習的節拍
 const view = stage.view;
 let song = null;
 let upperOnly = false;
@@ -140,7 +143,7 @@ const CHEER = ['加油！', '沒關係！', '跟著我！'];
 
 // 音樂被系統中斷時自動接回；接不回來就請玩家點一下螢幕
 function guardSound() {
-  const blocked = !!song && song.silent && !paused && !stage.clip; // 播 YouTube 時不需要自己的音樂
+  const blocked = !!song && song.silent && !paused && !(stage.clip && source === clip); // 播 YouTube 時不需要自己的音樂
   if (blocked && performance.now() - (guardSound.at ?? 0) > 1000) { guardSound.at = performance.now(); song.resume().catch(() => {}); }
   guardSound.since = blocked ? guardSound.since ?? performance.now() : null;
   $('sound').hidden = !(blocked && performance.now() - guardSound.since > 1200);
@@ -153,6 +156,21 @@ function noticeMissing(dt, aloud = true) {
 }
 function clearView() {
   Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL, hands: null });
+}
+// 學習時的「上一段／下一段」；最後一段的下一步是把動作連起來跳
+function showSteps(index, count, last) {
+  stage.steps = count > 0;
+  $('steps').hidden = !stage.steps;
+  $('btn-prev').disabled = index === 0;
+  $('btn-next').textContent = index === count - 1 ? last : '下一段';
+  stage.layout();
+}
+function switchStep(by) {
+  if (!run || $('steps').hidden || (by < 0 && $('btn-prev').disabled)) return;
+  if (paused) togglePause(false);
+  voice.stop();
+  run.step = run.skip ? run.step + by : by; // 連按幾下就換幾段
+  run.skip = true;
 }
 function show(id) {
   $('hud').hidden = !!id;
@@ -209,8 +227,9 @@ async function teach(moves, title) {
   const forced = [];
   let opener = '站得很好！先看我跳。', checked = -1;
   run.skip = false;
-  $('btn-skip').hidden = false;
-  song.start(TEACH_BPM, (i) => (done && i >= plan.length ? null : music));
+  const play = () => song.start(TEACH_BPM, (i) => (done && i >= plan.length ? null : music));
+  play();
+  showSteps(0, moves.length, '連起來跳');
   view.color = COLORS[music];
   await loop((dt) => {
     const beat = song.beat();
@@ -239,13 +258,18 @@ async function teach(moves, title) {
 
     if (run.skip && !done) {
       run.skip = false;
-      forced.push(moves[index]);
-      index++; tries = 0; recent = []; judge = new Judge(TEACH_BPM, upperOnly);
+      if (run.step > 0) forced.push(moves[index]);
+      index = Math.max(0, index + run.step);
       if (index >= moves.length) { song.stop(); return true; }
-      // 從下一個八拍開始換動作；這一拍之前決定過的也一併改掉
-      decided = eight;
-      plan.length = eight + 1;
+      // 馬上從新的動作重新開始
+      plan.length = 0;
       plan.push({ move: moves[index], demo: true });
+      tries = 0; recent = []; judge = new Judge(TEACH_BPM, upperOnly);
+      at = decided = checked = -1;
+      opener = '';
+      play();
+      showSteps(index, moves.length, '連起來跳');
+      return undefined;
     }
     // 每個八拍快結束時，決定下一個八拍要做什麼
     if (!done && beat >= eight * 8 + 7.6 && decided < eight) {
@@ -258,8 +282,8 @@ async function teach(moves, title) {
         if (pass || tries >= MAX_TRIES) {
           if (pass) { stage.pop('學會了！', true); stage.burst(); opener = '學會了！下一個，'; } else { forced.push(cur.move); stage.pop('先往下學，等一下再練', false); opener = '先往下學，等一下再練。'; }
           index++; tries = 0;
-          if (index < moves.length) plan.push({ move: moves[index], demo: true });
-          else done = true;
+          if (index < moves.length) { plan.push({ move: moves[index], demo: true }); showSteps(index, moves.length, '連起來跳'); }
+          else { done = true; showSteps(0, 0); }
         } else {
           stage.pop(s >= PASS - 0.2 ? '差一點，再來一次' : '沒關係，再來一次', false);
           view.sub = hint || MOVES[cur.move].tip;
@@ -271,7 +295,7 @@ async function teach(moves, title) {
     return done && beat >= plan.length * 8 + 1 ? true : undefined;
   });
   song.stop();
-  $('btn-skip').hidden = true;
+  showSteps(0, 0);
   run.target = null;
   return forced;
 }
@@ -449,11 +473,11 @@ let dragging = false, jump = null;
 seek.oninput = () => {
   if (!run?.seekTo) return;
   // 評分時只能往回拉；往前拉會跳過還沒跳的動作
-  if (!dragging) run.seekMax = run.scoring ? clip.time : Infinity;
+  if (!dragging) run.seekMax = run.scoring ? source.time : Infinity;
   if (+seek.value > run.seekMax) seek.value = run.seekMax;
   dragging = true;
-  clip.pause();
-  clip.seek(+seek.value);
+  source.pause();
+  source.seek(+seek.value);
   showDemo(+seek.value);
 };
 seek.onchange = () => {
@@ -461,9 +485,9 @@ seek.onchange = () => {
   const t = +seek.value;
   dragging = false;
   jump = { t, at: performance.now() };
-  clip.seek(t);
+  source.seek(t);
   run.seekTo(t);
-  if (!paused) clip.resume();
+  if (!paused) source.resume();
 };
 function showDemo(t) {
   view.pose = demoPose(t);
@@ -471,16 +495,17 @@ function showDemo(t) {
   view.body = bodyAt(t);
   view.note = demoNote(t);
 }
-// 播放一段影片；scored 時依影片時間評分，回傳各拍點結果
-async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
+// 播放一段（影片或節拍）；scored 時依影片時間評分，回傳各拍點結果
+async function playClip(from, to, rate, { scored = false, cues = true, from: player = clip } = {}) {
+  source = player;
   const judge = new Judge(60 * rate, upperOnly), all = [];
   if (scored) for (const k of KEYS) if (k.t > from && k.t < to) judge.add(k.t, k.pose, k.part);
-  const start = Math.max(0, from - 0.4 * rate);
+  const start = Math.max(0, from - (player === clip ? 0.4 * rate : 0.7));
   let begun = false, waited = 0, group = [], stuck = 0;
   run.clipOn = true;
   run.scoring = scored;
   Object.assign(seek, { min: start, max: to, value: start, disabled: true });
-  clip.play(start, rate);
+  player.play(start, rate);
   const sub = view.sub;
   // 拉進度條：小人立刻到位；評分時，從那裡開始重新計算
   run.seekTo = (t) => {
@@ -493,9 +518,9 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
     showScore();
   };
   await loop((dt) => {
-    if (clip.error) throw clip.error;
+    if (player.error) throw player.error;
     if (dragging) return run.skip ? true : undefined;
-    const t = clip.time;
+    const t = player.time;
     if (jump) { // 播放器還沒跳到新位置前，時間不能採用
       if (Math.abs(t - jump.t) > 0.4 && performance.now() - jump.at < 1500) return run.skip ? true : undefined;
       jump = null;
@@ -503,13 +528,13 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
     if (!begun) {
       waited += dt;
       // 有些手機第一次一定要親手點影片才會出聲
-      if (waited > 2.5) view.sub = '請點一下影片，開始播放';
-      if (!clip.playing || t < start - 0.3 || t > start + 2) return run.skip ? true : undefined;
+      if (waited > 2.5 && player === clip) view.sub = '請點一下影片，開始播放';
+      if (!player.playing || t < start - 0.4 || t > start + 2) return run.skip ? true : undefined;
       begun = true;
       seek.disabled = false;
       view.sub = sub;
     }
-    stuck = clip.playing ? 0 : stuck + dt;
+    stuck = player.playing ? 0 : stuck + dt;
     if (stuck > 2.5) view.sub = '影片停住了，點一下影片繼續';
     showDemo(t);
     seek.value = t;
@@ -521,13 +546,13 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
       judge.feed(t - LATENCY * rate, angles);
       collect(judge.settle(t));
     }
-    return run.skip || clip.ended || t >= to ? true : undefined;
+    return run.skip || player.ended || t >= to ? true : undefined;
   });
   seek.disabled = true;
   run.seekTo = null;
   dragging = false;
   jump = null;
-  clip.pause();
+  player.pause();
   run.clipOn = false;
   collect(judge.settle(Infinity));
   run.target = null;
@@ -547,21 +572,24 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
 }
 // 每一小段：半速看一次，再跟著跳；過關或試滿 3 次就往下
 async function teachClip(parts) {
-  $('btn-skip').hidden = false;
   let opener = '站得很好！';
-  for (const [i, p] of parts.entries()) {
+  for (let i = 0; i < parts.length; i = Math.max(0, i + run.step)) {
+    const p = parts[i];
     run.skip = false;
+    run.step = 1; // 按「上一段」會改成 -1
+    showSteps(i, parts.length, '跳整首');
     const step = `第 ${i + 1}/${parts.length} 段`;
-    clipView(p.name, p.tip);
+    source = practice;
+    clipView(p.name, p.tip, 'turn');
     showDemo(p.from);
     view.score = step;
     await tell(`${opener}${p.name}。${p.tip}。先看我跳`);
     opener = '';
-    await playClip(p.from, p.to, 0.5);
+    await playClip(p.from, p.to, 0.5, { from: practice });
     for (let tries = 1; tries <= 3 && !run.skip; tries++) {
       clipView(p.name, '換你跟著跳', 'turn');
       await tell(tries === 1 ? '換你跳！' : '再來一次！');
-      const events = await playClip(p.from, p.to, 0.5, { scored: true });
+      const events = await playClip(p.from, p.to, 0.5, { scored: true, from: practice });
       if (run.skip) break;
       const pass = average(events) >= VIDEO_PASS;
       if (pass) { stage.pop('學會了！', true); stage.burst(); opener = '學會了！下一段，'; break; }
@@ -572,7 +600,7 @@ async function teachClip(parts) {
     }
   }
   run.skip = false;
-  $('btn-skip').hidden = true;
+  showSteps(0, 0);
 }
 async function danceClip(rate) {
   clipView(rate < 1 ? '慢一點，跳整首' : '原速，跳整首', '跟著影片，準備開始', 'full');
@@ -669,12 +697,14 @@ function stop() {
   const me = run;
   run = null;
   if (me) { me.dead = true; me.fail(new Stopped()); }
+  practice.pause();
   song?.stop();
   clip.pause();
   voice.stop();
   $('sound').hidden = true;
   tracker.closeCamera();
   clearView();
+  showSteps(0, 0);
   view.color = COLORS.A;
   show('home');
 }
@@ -705,13 +735,15 @@ function togglePause(on = !paused) {
   paused = on;
   $('btn-pause').ariaLabel = on ? '繼續' : '暫停';
   $('btn-pause').classList.toggle('on', on);
-  if (stage.clip) { if (on) clip.pause(); else if (run.clipOn) clip.resume(); }
+  if (stage.clip) { if (on) source.pause(); else if (run.clipOn) source.resume(); }
   if (on) { voice.stop(); song.pause(); stage.pop('暫停中', false, true); } else { tracker.frameAt = performance.now(); song.resume(); stage.popText.setAlpha(0); }
 }
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => start(b.dataset.go);
 $('card-home').onclick = stop;
 $('btn-quit').onclick = stop;
+$('btn-prev').onclick = () => switchStep(-1);
+$('btn-next').onclick = () => switchStep(1);
 $('btn-skip').onclick = () => { if (run) run.skip = true; };
 $('btn-test').onclick = () => {
   if (muted) setMuted(false); // 要測試聲音，就先取消靜音
@@ -725,6 +757,8 @@ $('stuck').onclick = () => location.reload();
 $('btn-pause').onclick = () => togglePause();
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && run) stop();
+  if (e.key === 'ArrowLeft' && e.target !== seek) switchStep(-1);
+  if (e.key === 'ArrowRight' && e.target !== seek) switchStep(1);
   if (e.key === ' ' && run && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePause(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && $('panel').hidden) togglePause(true); });

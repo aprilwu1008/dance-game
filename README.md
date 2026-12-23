@@ -15,6 +15,7 @@
 | 〈アイドル〉的姿勢與手勢時間表 | `js/idol.js` |
 | 〈アイドル〉示範小人的動作（從影片逐格量出的關節方向，不含影像；數字不要手改） | `js/idol-motion.js` |
 | 示範小人的長相與手勢畫法 | `js/figure.js` |
+| 〈アイドル〉分段學習的節拍（學習時不放影片） | `js/clock.js` |
 | YouTube 播放 | `js/video.js` |
 | 音樂 | `js/song.js` |
 | 語音 | `js/voice.js`（使用手機內建語音） |

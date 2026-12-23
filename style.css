@@ -29,6 +29,13 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--blue); outl
 #seek { position: fixed; z-index: 2; height: 44px; margin: 0; background: transparent; accent-color: var(--yellow); cursor: pointer; touch-action: none; }
 #seek:disabled { opacity: .5; }
 
+/* 學習時切換片段：放在左右下角，拇指按得到，也不擋中間的小人 */
+#steps button { position: fixed; z-index: 2; bottom: max(12px, env(safe-area-inset-bottom)); height: 48px; padding: 0 12px; white-space: nowrap; background: rgb(28 26 39 / .82); border-color: transparent; }
+#steps button:hover { background: var(--ink); }
+#steps button:disabled { opacity: .4; cursor: default; }
+#btn-prev { left: max(10px, env(safe-area-inset-left)); }
+#btn-next { right: max(10px, env(safe-area-inset-right)); }
+
 #sound, #stuck { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; font-size: 1.5rem; background: var(--yellow); color: var(--ink); border-color: var(--ink); white-space: nowrap; }
 #sound:hover, #stuck:hover { background: #ffe07a; }
 

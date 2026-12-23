@@ -5,7 +5,8 @@ const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/p
 // 網址加 ?ios=1 可在電腦上測 iPhone 的行為
 export const IOS = new URLSearchParams(location.search).has('ios') || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const LONG_SIDE = 384; // 送去辨識的畫面大小，再大也不會更準
-const WORKER_STALL = 5000;
+const FIRST_STALL = 25000, WORKER_STALL = 8000; // 毫秒：第一次辨識要暖機，手機省電時更慢
+const START_LIMIT = 45000, DOWNLOAD_STALL = 20000;
 const STALL = 2000; // 毫秒：這麼久沒有新畫面就當作鏡頭中斷
 
 export class PoseTracker {
@@ -90,35 +91,49 @@ export class PoseTracker {
     this.recoveries = 0;
     this.restarts = 0;
   }
-  loadModel() {
-    this.loading ??= this.#startWorker(IOS ? 'CPU' : 'GPU').catch((e) => {
+  // 依序嘗試：背景執行緒兩次，還是不行就改在主畫面辨識（可能稍微不順，但能玩）
+  loadModel(onProgress) {
+    this.loading ??= this.#load(onProgress).catch((e) => {
       this.loading = null;
-      throw Object.assign(new Error(`model: ${e.message}`), { name: 'ModelError' });
+      throw Object.assign(new Error(e.message), { name: 'ModelError' });
     });
     return this.loading;
   }
-  async #startWorker(delegate) {
+  async #load(onProgress) {
+    this.bytes ??= await download(MODEL, onProgress);
+    onProgress?.(1);
+    const failures = [];
+    for (const [delegate, inline] of [[IOS ? 'CPU' : 'GPU', false], ['CPU', false], ['CPU', true]]) {
+      try { await this.#startWorker(delegate, inline); return; } catch (e) { failures.push(e.message); }
+    }
+    throw new Error(`start: ${[...new Set(failures)].join(' / ')}`);
+  }
+  async #startWorker(delegate, inline = false) {
     this.worker?.terminate();
-    this.ready = this.busy = false;
+    this.ready = this.busy = this.warm = false;
     this.delegate = delegate;
-    const code = await (await fetch(new URL('./pose-worker.js', import.meta.url))).text();
-    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-    const worker = (this.worker = new Worker(url, { type: 'module' }));
+    this.inline = inline;
+    let url = '', worker;
+    if (inline) worker = new InlineWorker();
+    else {
+      const res = await fetch(new URL('./pose-worker.js', import.meta.url));
+      if (!res.ok) throw new Error(`worker ${res.status}`);
+      url = URL.createObjectURL(new Blob([await res.text()], { type: 'text/javascript' }));
+      worker = new Worker(url, { type: 'module' });
+    }
+    this.worker = worker;
+    let timer;
     try {
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('timeout')), 60000);
-        worker.onerror = (e) => { clearTimeout(timer); reject(new Error(e.message || 'worker')); };
-        worker.onmessage = ({ data }) => {
-          clearTimeout(timer);
-          if (data.type === 'ready') resolve(); else reject(new Error(data.message));
-        };
-        worker.postMessage({ type: 'load', pkg: PKG, model: MODEL, delegate });
+        timer = setTimeout(() => reject(new Error('timeout')), START_LIMIT);
+        worker.onerror = (e) => reject(new Error(e.message || 'worker'));
+        worker.onmessage = ({ data }) => (data.type === 'ready' ? resolve() : reject(new Error(data.message)));
+        worker.postMessage({ type: 'load', pkg: PKG, model: this.bytes, delegate });
       });
     } catch (e) {
       worker.terminate();
-      if (delegate === 'GPU') return this.#startWorker('CPU');
       throw e;
-    } finally { URL.revokeObjectURL(url); }
+    } finally { clearTimeout(timer); URL.revokeObjectURL(url); }
     worker.onmessage = ({ data }) => this.#receive(data);
     worker.onerror = () => this.#restart();
     this.ready = true;
@@ -126,6 +141,8 @@ export class PoseTracker {
   #receive(data) {
     if (data.type === 'error') { this.#restart(); return; }
     this.busy = false;
+    this.warm = true;
+    if (performance.now() - (this.restartAt ?? 0) > 30000) this.restarts = 0; // 已經穩定一陣子
     this.cost = this.cost ? this.cost * 0.9 + data.cost * 0.1 : data.cost;
     if (this.recovering || !this.stream) return;
     this.landmarks = data.landmarks;
@@ -136,14 +153,15 @@ export class PoseTracker {
     if (!this.ready) return;
     this.landmarks = null;
     this.ready = false;
-    if (++this.restarts > 3) { this.error = Object.assign(new Error('model keeps failing'), { name: 'ModelError' }); return; }
-    this.loading = this.#startWorker('CPU');
+    this.restartAt = performance.now();
+    if (++this.restarts > 4) { this.error = Object.assign(new Error('run: keeps failing'), { name: 'ModelError' }); this.loading = null; return; }
+    this.loading = this.#startWorker('CPU', this.inline || this.restarts > 2); // 背景一直失敗就改在主畫面辨識
     this.loading.catch((e) => { this.loading = null; this.error = Object.assign(e, { name: 'ModelError' }); });
   }
   // 每個遊戲畫格呼叫一次：有新畫面就送去背景辨識。回傳是否收到新結果
   update() {
     const v = this.video, now = performance.now();
-    if (this.busy && now - this.sentAt > WORKER_STALL) this.#restart();
+    if (this.busy && now - this.sentAt > (this.warm ? WORKER_STALL : FIRST_STALL)) this.#restart();
     const frame = v.requestVideoFrameCallback ? this.frames : v.currentTime;
     if (this.ready && !this.busy && this.stream && v.readyState >= 2 && v.videoWidth && frame !== this.lastFrame) {
       if (!v.requestVideoFrameCallback) this.frameAt = now;
@@ -171,4 +189,60 @@ export class PoseTracker {
     this.light = sum / n;
     this.dark = this.light < 28;
   }
+}
+
+// 下載模型：回報進度，太久沒有進度就重來，最多三次
+async function download(url, onProgress) {
+  let last;
+  for (let tries = 0; tries < 3; tries++) {
+    if (tries) await new Promise((r) => setTimeout(r, 1000 * tries));
+    const stop = new AbortController();
+    let timer;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), DOWNLOAD_STALL); };
+    try {
+      alive();
+      const res = await fetch(url, { signal: stop.signal });
+      if (!res.ok) throw new Error(String(res.status));
+      const total = +res.headers.get('content-length') || 0, reader = res.body.getReader(), parts = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        alive();
+        parts.push(value); got += value.length;
+        if (total) onProgress?.(Math.min(1, got / total));
+      }
+      const bytes = new Uint8Array(got);
+      parts.reduce((at, part) => { bytes.set(part, at); return at + part.length; }, 0);
+      return bytes;
+    } catch (e) { last = e.name === 'AbortError' ? 'timeout' : e.message; } finally { clearTimeout(timer); }
+  }
+  throw new Error(`download: ${last}`);
+}
+
+// 和背景執行緒用同一套訊息，但直接在主畫面執行
+class InlineWorker {
+  async postMessage(data) {
+    try {
+      if (data.type === 'load') {
+        const { FilesetResolver, PoseLandmarker } = await import(`${data.pkg}/vision_bundle.mjs`);
+        const model = await PoseLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(`${data.pkg}/wasm`), {
+          baseOptions: { modelAssetBuffer: data.model.slice(), delegate: data.delegate }, runningMode: 'VIDEO', numPoses: 1,
+        });
+        if (this.closed) { model.close(); return; }
+        this.model = model;
+        this.onmessage({ data: { type: 'ready' } });
+        return;
+      }
+      await new Promise((r) => setTimeout(r)); // 先讓這一格畫完
+      if (this.closed) return;
+      const t = performance.now();
+      const image = new ImageData(new Uint8ClampedArray(data.buffer), data.width, data.height);
+      const landmarks = this.model.detectForVideo(image, data.at).landmarks[0] ?? null;
+      this.onmessage({ data: { type: 'pose', cost: performance.now() - t, landmarks } });
+    } catch (e) {
+      if (!this.closed) this.onmessage({ data: { type: 'error', message: String(e?.message ?? e) } });
+    }
+  }
+  terminate() { this.closed = true; this.model?.close(); this.model = null; }
 }

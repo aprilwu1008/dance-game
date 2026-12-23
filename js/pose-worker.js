@@ -19,7 +19,7 @@ self.onmessage = async ({ data }) => {
       const { FilesetResolver, PoseLandmarker } = await import(`${data.pkg}/vision_bundle.mjs`);
       const files = await FilesetResolver.forVisionTasks(`${data.pkg}/wasm`, true);
       model = await PoseLandmarker.createFromOptions(files, {
-        baseOptions: { modelAssetPath: data.model, delegate: data.delegate }, runningMode: 'VIDEO', numPoses: 1,
+        baseOptions: { modelAssetBuffer: data.model, delegate: data.delegate }, runningMode: 'VIDEO', numPoses: 1,
       });
       self.postMessage({ type: 'ready' });
       return;

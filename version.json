@@ -1,4 +1,4 @@
 {
-  "version": 12,
+  "version": 13,
   "files": ["index.html", "style.css", "js/update.js", "js/main.js", "js/stage.js", "js/figure.js", "js/moves.js", "js/scoring.js", "js/song.js", "js/voice.js", "js/video.js", "js/idol.js", "js/idol-motion.js", "js/pose.js", "js/pose-worker.js", "js/sim.js"]
 }

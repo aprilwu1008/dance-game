@@ -9,7 +9,7 @@ import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoNote, demo
 import { bodyAt } from './idol-motion.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
-const VERSION = 12; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
+const VERSION = 13; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
 const $ = (id) => document.getElementById(id);
 const sim = new URLSearchParams(location.search).get('sim');
 const LATENCY = sim ? 0 : 0.11; // 鏡頭加上背景辨識，大約慢這麼多秒
@@ -639,7 +639,10 @@ async function start(kind) {
       if (me.dead) throw new Stopped();
       view.title = '準備中';
       view.sub = '第一次需要下載動作辨識模型，請等一下';
-      await tracker.loadModel();
+      await tracker.loadModel((p) => {
+        if (me.dead) return;
+        view.sub = p < 1 ? `第一次需要下載動作辨識模型 ${Math.round(p * 100)}%` : '正在啟動動作辨識，手機可能要等十幾秒';
+      });
       if (me.dead) throw new Stopped();
     }
     me.camera = true;
@@ -683,10 +686,12 @@ function failed(e) {
     NotReadableError: ['鏡頭正在被使用', '請關掉其他使用鏡頭的程式（例如視訊會議），再試一次。'],
     InsecureContext: ['這個網址不能用鏡頭', '請改用 https 開頭的網址。'],
     VideoError: ['影片播不出來', '可能是網路、廣告阻擋程式，或作者關閉了嵌入。可以再試一次，或回首頁改選入門舞曲。'],
-    ModelError: ['動作辨識載入失敗', '請確認網路連線，再試一次。'],
+    ModelError: /^download/.test(e.message)
+      ? ['動作辨識下載失敗', '請確認網路連線，再試一次。']
+      : ['動作辨識沒有啟動', '手機可能太忙。請關掉其他分頁或低耗電模式，再試一次。'],
   }[e.name] ?? ['出了一點問題', '請重新整理頁面再試一次。'];
   $('card-title').textContent = title;
-  $('card-text').textContent = text;
+  $('card-text').textContent = e.name === 'ModelError' ? `${text}（代碼 ${e.message.slice(0, 80)}）` : text;
   $('card-list').replaceChildren();
   $('card-right').textContent = '再試一次';
   $('card-left').textContent = '只看示範，不開鏡頭';

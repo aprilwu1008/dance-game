@@ -5,7 +5,7 @@ import { IOS, PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
 import { Clip } from './video.js';
-import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, nearestKey, videoPose } from './idol.js';
+import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoPose, nearestKey } from './idol.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
@@ -409,8 +409,10 @@ async function perform() {
   }
 }
 // ---- YouTube 歌曲 ----
-function clipView(title, sub = '') {
+// mode 是版面，見 stage.js 的 stack()
+function clipView(title, sub = '', mode = 'demo') {
   stage.clip = true;
+  stage.mode = mode;
   stage.layout();
   view.color = COLORS.B;
   view.title = title;
@@ -444,7 +446,7 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
     }
     stuck = clip.playing ? 0 : stuck + dt;
     if (stuck > 2.5) view.sub = '影片停住了，點一下影片繼續';
-    view.pose = videoPose(t);
+    view.pose = demoPose(t);
     const k = nearestKey(t, 0.45);
     if (cues && k) view.sub = k.cue;
     run.target = scored && k ? k.pose : null;
@@ -480,12 +482,13 @@ async function teachClip(parts) {
     run.skip = false;
     const step = `第 ${i + 1}/${parts.length} 段`;
     clipView(p.name, p.tip);
+    view.pose = demoPose(p.from);
     view.score = step;
     await tell(`${opener}${p.name}。${p.tip}。先看我跳`);
     opener = '';
     await playClip(p.from, p.to, 0.5);
     for (let tries = 1; tries <= 3 && !run.skip; tries++) {
-      view.sub = '換你跟著跳';
+      clipView(p.name, '換你跟著跳', 'turn');
       await tell(tries === 1 ? '換你跳！' : '再來一次！');
       const events = await playClip(p.from, p.to, 0.5, { scored: true });
       if (run.skip) break;
@@ -501,7 +504,8 @@ async function teachClip(parts) {
   $('btn-skip').hidden = true;
 }
 async function danceClip(rate) {
-  clipView(rate < 1 ? '慢一點，跳整首' : '原速，跳整首', '看影片，準備開始');
+  clipView(rate < 1 ? '慢一點，跳整首' : '原速，跳整首', '跟著影片，準備開始', 'full');
+  view.pose = demoPose(0);
   view.score = null;
   await tell(rate < 1 ? '放慢一點，跳整首。準備好就開始' : '原速跳整首。準備，開始');
   return playClip(0, VIDEO_END, rate, { scored: true });
@@ -658,7 +662,7 @@ if (new URLSearchParams(location.search).has('debug')) {
   setInterval(() => {
     const t = tracker.stream?.getVideoTracks()[0], n = tracker.frames ?? 0;
     box.textContent = [
-      `第 6 版 畫面 ${drawn - lastDrawn}fps`,
+      `第 7 版 畫面 ${drawn - lastDrawn}fps`,
       `鏡頭 ${t ? `${t.readyState}${t.muted ? ' 中斷' : ''}` : '未開'} ${video.paused ? '暫停' : '播放'} ${n - last}fps ${tracker.width}x${tracker.height}`,
       `重連 ${tracker.recoveries} 重啟 ${tracker.restarts} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
       `音樂 ${song?.ctx.state ?? '-'} 語音 ${globalThis.speechSynthesis ? speechSynthesis.getVoices().length : '不支援'} ${voice.busy ? '說話中' : ''}`,

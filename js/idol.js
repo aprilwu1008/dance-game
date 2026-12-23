@@ -61,12 +61,42 @@ export const PARTS = [
 export const KEYS = PARTS.flatMap((p) => p.keys.map((k) => ({ ...k, part: p.id })));
 
 export const fillPose = (pose) => pose.map((v, i) => v ?? NEUTRAL[i]);
-// 模擬玩家用：某個時間點的姿勢
-export function videoPose(t) {
-  const next = KEYS.findIndex((k) => k.t >= t);
-  if (next === 0) return fillPose(KEYS[0].pose);
-  if (next < 0) return fillPose(KEYS.at(-1).pose);
-  const a = KEYS[next - 1], b = KEYS[next];
-  return lerpPose(fillPose(a.pose), fillPose(b.pose), Math.max(0, 1 - (b.t - t) / Math.min(0.3, b.t - a.t)));
+
+// 小人示範用的完整舞步。和評分時間相同的那幾格，姿勢必須和上面一致（有測試把關）。
+// turn 是轉圈的累計角度，360 的倍數 = 面向前方。
+const all = (deg) => [deg, deg, deg, deg];
+const SQUAT = [40, -5, 40, -5];
+const at = (t, arms, legs = CLOSED, lean = 0, turn = 0) => ({ t, pose: [...arms, ...legs, lean, 0, turn] });
+const DEMO = [
+  at(0.2, [150, 215, 150, 215], CLOSED, -3), at(0.6, [145, 220, 145, 220], CLOSED, 4), at(0.92, [142, 222, 142, 222], CLOSED, 4),
+  at(1.28, [30, 185, 25, -80]), at(1.64, [25, 200, 25, -95], [5, 5, 25, 25], -4), at(2, [25, 200, 25, -95], CLOSED, 5),
+  at(2.36, [25, 200, 25, -95], [25, 25, 5, 5], -4), at(2.72, [20, -70, 20, -60], [10, 10, 10, 10], 7),
+  at(3.08, [65, -100, 40, 200], CLOSED, 4), at(3.44, [85, -95, 60, -100], CLOSED, 3), at(3.8, [30, 205, 30, 205]),
+  at(4.16, all(60), [20, 50, 5, 5], 0, 90), at(4.52, all(92), [8, 8, 8, 8], 0, 180), at(4.88, all(95), [5, 5, 15, 40], 0, 285), at(5.24, all(92), CLOSED, 0, 360),
+  at(5.6, [35, 195, 42, -45], CLOSED, 0, 360), at(5.85, [35, 200, 45, -45], CLOSED, 0, 360), at(6.32, [45, 205, 45, -45], [5, 5, 26, 26], 5, 360),
+  at(6.68, [60, -95, 20, 25], CLOSED, 0, 360), at(7.04, [100, 150, 30, 215], CLOSED, 7, 360), at(7.4, [45, -100, 65, 90], CLOSED, -5, 360),
+  at(7.76, [35, -60, 35, -60], CLOSED, 4, 360), at(8.12, [25, -70, 25, -70], CLOSED, -4, 360), at(8.48, [45, -110, 60, -150], CLOSED, 3, 360),
+  at(8.84, [70, -120, 30, -100], CLOSED, 0, 360), at(9.2, [80, 90, 30, -100], CLOSED, 7, 360), at(9.56, [80, 145, 30, -140], CLOSED, 9, 360),
+  at(10.1, all(65), [14, 14, 5, 5], 0, 360), at(10.64, [172, 182, 172, 182], CLOSED, 0, 360), at(11, all(60), CLOSED, 0, 360),
+  at(11.36, all(30), CLOSED, 0, 450), at(11.72, all(55), CLOSED, 0, 600), at(12.2, all(90), CLOSED, 0, 720), at(13.16, all(90), CLOSED, 0, 720),
+  at(13.52, [30, -95, 30, 185], WIDE, 0, 720), at(13.88, [25, -95, 25, 195], WIDE, 0, 720), at(14.5, [25, -95, 25, 195], WIDE, -3, 720),
+  at(14.96, [45, -108, 45, -108], WIDE, 0, 720), at(15.32, [45, -115, 45, -115], WIDE, 0, 720), at(15.68, [45, -118, 45, -118], WIDE, 3, 720),
+  at(16.04, [40, -60, 35, 160], WIDE, 3, 720), at(16.4, [35, -140, 45, -60], WIDE, 8, 720), at(16.76, [40, 170, 50, -55], WIDE, -5, 720),
+  at(17.12, [105, 165, 105, 190], WIDE, 0, 720), at(17.48, [40, 200, 40, 200], SQUAT, 0, 720), at(17.84, [110, 110, 108, 108], [24, 24, 24, 24], 0, 720),
+  at(18.2, [12, -15, 12, -15], SQUAT, -4, 720), at(18.56, [-30, -120, 50, 150], WIDE, 3, 720), at(19.1, [-60, -150, 72, 172], WIDE, 5, 720),
+  at(19.3, [-60, -150, 72, 172], WIDE, 5, 720), at(19.64, [45, -45, 120, 150], WIDE, 0, 720), at(20, [45, -45, 165, 178], WIDE, 3, 720),
+  at(20.36, [45, -45, 70, 212], WIDE, 0, 720), at(20.8, [45, -45, 42, 212], WIDE, 0, 720), at(21.1, [45, -45, 42, 212], WIDE, 0, 720),
+  at(21.44, [45, -60, 75, 70], WIDE, 0, 720), at(21.68, [45, -75, 88, 88], WIDE, 0, 720), at(22.04, [75, 75, 88, 88], [22, 22, 22, 22], 0, 720),
+  at(22.4, all(50), CLOSED, 0, 810), at(22.76, all(25), CLOSED, 0, 930), at(23.12, [10, -12, 10, -12], CLOSED, 0, 1080),
+  at(23.48, [40, -130, 40, -130], CLOSED, 0, 1080), at(23.84, [70, -105, 70, -105], [5, 5, -12, 92], -4, 1080), at(24.6, [70, -105, 70, -105], [5, 5, -12, 92], -4, 1080),
+];
+// 影片時間 t 的示範姿勢：靠近每一格時放慢，看得清楚定格
+export function demoPose(t) {
+  const next = DEMO.findIndex((k) => k.t >= t);
+  if (next === 0) return DEMO[0].pose;
+  if (next < 0) return DEMO.at(-1).pose;
+  const a = DEMO[next - 1], b = DEMO[next];
+  const f = (t - a.t) / (b.t - a.t);
+  return lerpPose(a.pose, b.pose, f * f * (3 - 2 * f));
 }
 export const nearestKey = (t, reach) => KEYS.reduce((best, k) => (Math.abs(k.t - t) <= reach && (!best || Math.abs(k.t - t) < Math.abs(best.t - t)) ? k : best), null);

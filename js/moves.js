@@ -72,7 +72,7 @@ const step = ([x, y], side, deg, len) => [x + side * Math.sin(rad(deg)) * len, y
 
 // 由姿勢角度算出各關節座標：y 往下為正，0 是地板，身高約 1。
 export function skeleton(p) {
-  const [lu, lf, ru, rf, lt, ls, rt, rs, lean, dx] = p;
+  const [lu, lf, ru, rf, lt, ls, rt, rs, lean, dx, turn = 0] = p;
   const sin = Math.sin(rad(lean)), cos = Math.cos(rad(lean));
   const hip = [dx, 0];
   const chestPt = [dx + sin * LEN.torso, -cos * LEN.torso];
@@ -86,7 +86,8 @@ export function skeleton(p) {
   j.lKn = step(j.lHip, -1, lt, LEN.thigh); j.lAn = step(j.lKn, -1, ls, LEN.shin);
   j.rKn = step(j.rHip, 1, rt, LEN.thigh); j.rAn = step(j.rKn, 1, rs, LEN.shin);
   const floor = Math.max(j.lAn[1], j.rAn[1]);
-  for (const k of Object.keys(j)) j[k] = [j[k][0], j[k][1] - floor];
+  const face = Math.cos(rad(turn)); // 轉圈：左右寬度跟著變窄、翻面
+  for (const k of Object.keys(j)) j[k] = [dx + (j[k][0] - dx) * face, j[k][1] - floor];
   return j;
 }
 

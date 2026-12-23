@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NEUTRAL, mirror } from '../js/moves.js';
-import { KEYS, PARTS, VIDEO_END, VIDEO_PASS, fillPose, videoPose } from '../js/idol.js';
+import { NEUTRAL } from '../js/moves.js';
+import { KEYS, PARTS, VIDEO_END, VIDEO_PASS, demoPose, fillPose } from '../js/idol.js';
 import { Judge, average, advice, limbAngles, matchPose } from '../js/scoring.js';
 import { fakeLandmarks } from '../js/sim.js';
 
@@ -33,7 +33,15 @@ test('不評分的肢段不影響分數，也不會出現在建議裡', () => {
   assert.ok(matchPose(k.pose, see(fillPose(k.pose))).score > 0.99);
   assert.doesNotMatch(advice(play([k], () => NEUTRAL)), /右/);
 });
-test('模擬玩家在每個拍點都做對', () => {
-  for (const k of KEYS) assert.ok(matchPose(k.pose, see(videoPose(k.t))).score > 0.95, k.cue);
-  assert.ok(mirror(NEUTRAL));
+test('照著小人跳，每個評分拍點都會得分', () => {
+  for (const k of KEYS) {
+    assert.ok(matchPose(k.pose, see(demoPose(k.t))).score > 0.95, k.cue);
+    assert.ok(Math.abs(demoPose(k.t)[10] % 360) < 1, `${k.cue} 要面向前方`);
+  }
+});
+test('小人的動作連續，不會瞬間跳動', () => {
+  for (let t = 0; t < VIDEO_END; t += 1 / 60) {
+    const a = demoPose(t), b = demoPose(t + 1 / 60);
+    a.slice(0, 10).forEach((v, i) => assert.ok(Math.abs(b[i] - v) < 32, `${t.toFixed(2)} ${i}`));
+  }
 });

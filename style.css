@@ -20,6 +20,14 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--blue); outl
 #hud button { background: rgb(28 26 39 / .82); border-color: transparent; }
 #hud button:hover { background: var(--ink); }
 
+/* 首頁放左上角；遊戲中放在「離開」下面 */
+#btn-mute { position: fixed; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); background: rgb(28 26 39 / .82); border-color: transparent; }
+#btn-mute:hover { background: var(--ink); }
+#btn-mute.on { background: var(--yellow); color: var(--ink); }
+#hud:not([hidden]) ~ #btn-mute { left: auto; right: max(12px, env(safe-area-inset-right)); top: calc(max(12px, env(safe-area-inset-top)) + 54px); }
+#seek { position: fixed; z-index: 2; height: 44px; margin: 0; background: transparent; accent-color: var(--yellow); cursor: pointer; touch-action: none; }
+#seek:disabled { opacity: .5; }
+
 #sound, #stuck { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; font-size: 1.5rem; background: var(--yellow); color: var(--ink); border-color: var(--ink); white-space: nowrap; }
 #sound:hover, #stuck:hover { background: #ffe07a; }
 

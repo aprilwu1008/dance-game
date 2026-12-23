@@ -28,12 +28,15 @@ export class Clip {
         host: 'https://www.youtube-nocookie.com', videoId, width: '100%', height: '100%',
         playerVars: { controls: 0, playsinline: 1, rel: 0, disablekb: 1, fs: 0 },
         events: {
-          onReady: () => { clearTimeout(timer); resolve(); },
+          onReady: () => { clearTimeout(timer); this.setMuted(!!this.muted); resolve(); },
           onError: (e) => { clearTimeout(timer); this.error = fail(`youtube ${e.data}`); reject(this.error); },
         },
       });
     });
   }
+  // 靜音要等播放器準備好才能設定，先記著
+  setMuted(on) { this.muted = on; if (this.player?.mute) { if (on) this.player.mute(); else this.player.unMute(); } }
+  seek(t) { this.player.seekTo(t, true); }
   get time() { return this.player.getCurrentTime(); }
   get playing() { return this.player.getPlayerState() === 1; }
   get ended() { return this.player.getPlayerState() === 0; }

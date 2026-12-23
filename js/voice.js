@@ -15,6 +15,7 @@ export class Voice {
     this.onTalk = onTalk; // 說話時把音樂壓低
     this.enabled = true;
     this.silent = false; // 不朗讀，只留看字的時間
+    this.muted = false;
     this.busyUntil = 0;
   }
   get supported() { return !!synth; }
@@ -28,7 +29,7 @@ export class Voice {
     const ms = 700 + text.length * 210;
     this.busyUntil = performance.now() + ms;
     clearTimeout(this.done);
-    if (!this.enabled || this.silent) return false;
+    if (!this.enabled || this.silent || this.muted) return false;
     this.onTalk(true);
     this.done = setTimeout(() => this.#finish(), ms + 1500);
     if (!synth) return false;
@@ -50,6 +51,14 @@ export class Voice {
     clearTimeout(this.done);
     this.busyUntil = 0;
     this.onTalk(false);
+  }
+  // 靜音：馬上停止朗讀，但保留看字的時間
+  setMuted(on) {
+    this.muted = on;
+    if (!on || !this.current) return;
+    const until = this.busyUntil;
+    this.stop();
+    this.busyUntil = until;
   }
   stop() {
     clearTimeout(this.next);

@@ -13,12 +13,14 @@
 <div id="camera"><video playsinline muted></video></div>
 <div id="stage" aria-hidden="true"></div>
 <div id="clip" class="off"></div>
+<input id="seek" type="range" min="0" max="1" step="0.05" value="0" aria-label="影片進度" hidden>
 
 <nav id="hud" hidden>
   <button id="btn-skip" type="button">跳過</button>
   <button id="btn-pause" type="button">暫停</button>
   <button id="btn-quit" type="button">離開</button>
 </nav>
+<button id="btn-mute" type="button">靜音</button>
 
 <button id="stuck" type="button" hidden>畫面停住了，點一下重新開始</button>
 <button id="sound" type="button" hidden>點一下，打開聲音</button>

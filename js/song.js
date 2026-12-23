@@ -107,7 +107,9 @@ export class Song {
     notes.forEach((n, i) => this.#tone(this.ctx.currentTime + 0.02 + i * 0.09, n, 0.16, 'triangle', 0.5, 6000));
     this.out = keep;
   }
-  duck(on) { this.master.gain.setTargetAtTime(on ? DUCKED : LOUD, this.ctx.currentTime, 0.08); }
+  duck(on) { this.ducked = on; this.#level(); }
+  setMuted(on) { this.muted = on; this.#level(); }
+  #level() { this.master.gain.setTargetAtTime(this.muted ? 0 : this.ducked ? DUCKED : LOUD, this.ctx.currentTime, 0.05); }
 
   #schedule() {
     const len = 15 / this.bpm;

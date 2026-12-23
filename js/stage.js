@@ -1,17 +1,20 @@
 // Phaser 舞台：一半是示範的老師，一半是玩家的鏡頭畫面與骨架。
-import { BONES, NEUTRAL, isLeg, skeleton } from './moves.js';
+import { BONES, NEUTRAL, isLeg } from './moves.js';
+import { LEFT, RIGHT, drawFigure } from './figure.js';
 import { LM } from './scoring.js';
 
-const HAIR = 0x6b4a3a, INK = 0x1c1a27, CREAM = 0xfff3dc, LEFT = 0xffd43b, RIGHT = 0x7fdcff;
+const INK = 0x1c1a27, CREAM = 0xfff3dc;
 export const COLORS = { I: 0x2f6f62, A: 0xf0563d, B: 0xd6337c, C: 0x2f6f62 };
 const FONT = '"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif';
 const BAR = 120; // 影片上方放文字和按鈕的高度
+const SEEK = 44; // 影片進度條的高度
 const MIN_CLIP = 200; // YouTube 規定的最小播放器尺寸
 const sideColor = (i) => (i % 4 < 2 ? LEFT : RIGHT);
 
 export class Stage extends Phaser.Scene {
-  constructor(video, clipBox) {
+  constructor(video, clipBox, seekBar) {
     super('stage');
+    this.seekBar = seekBar;
     this.video = video;
     this.clipBox = clipBox;
     this.mode = 'demo'; // 影片模式的版面，見 stack()
@@ -46,7 +49,7 @@ export class Stage extends Phaser.Scene {
     this.subText.setFontSize(u * 4.4).setPosition(pad, pad * 0.8 + u * 12).setWordWrapWidth(this.coach.w - pad * 2, true);
     this.countText.setFontSize(u * 72).setPosition(this.coach.w / 2, this.coach.h * 0.56);
     this.nextText.setFontSize(u * 4.6);
-    this.scoreText.setFontSize(u * 8).setPosition(this.me.x + pad, this.me.y + pad);
+    this.scoreText.setFontSize(u * 8).setPosition(this.me.x + pad, this.me.y + (this.wide ? 66 * dpr : pad)) /* 橫拿時避開右上角的按鈕 */;
     this.popText.setFontSize(u * 11).setPosition(this.me.x + this.me.w / 2, this.me.y + this.me.h * 0.86);
     this.placeClip(dpr);
     const s = this.video.parentElement.style;
@@ -56,24 +59,27 @@ export class Stage extends Phaser.Scene {
   // 影片模式的三種版面（上／下）：
   // demo 看示範：影片／小人　turn 分段練習：小人（影片縮小播音樂）／鏡頭　full 跳整首：影片／鏡頭（小人在角落）
   stack(W, H, dpr) {
-    const { coach, me } = this, bar = BAR * dpr, min = MIN_CLIP * dpr;
+    const { coach, me } = this, min = MIN_CLIP * dpr, seek = SEEK * dpr;
+    const bar = (this.bar = Math.min(BAR * dpr, Math.max(76 * dpr, H - min - seek)));
     if (this.mode === 'turn') {
       if (!this.wide) {
-        coach.h = Math.max(bar + min, H * 0.55);
+        coach.h = Math.max(bar + seek + min, H * 0.55);
         Object.assign(me, { y: coach.h, h: H - coach.h });
       }
       this.film = { x: coach.w - min, y: coach.h - min, w: min, h: min };
+      this.seekAt = { x: coach.w - min, y: coach.h - min - seek, w: min };
       this.band = { x: 0, y: bar, w: coach.w - min, h: coach.h - bar };
       return;
     }
     if (!this.wide) {
-      coach.h = bar + Math.max(min, (H - bar) * (this.mode === 'full' ? 0.5 : 0.66));
+      coach.h = bar + seek + Math.max(min, (H - bar - seek) * (this.mode === 'full' ? 0.5 : 0.64));
       Object.assign(me, { y: coach.h, h: H - coach.h });
     }
-    this.film = { x: 0, y: bar, w: coach.w, h: coach.h - bar };
+    this.film = { x: 0, y: bar, w: coach.w, h: coach.h - bar - seek };
+    this.seekAt = { x: 0, y: coach.h - seek, w: coach.w };
     this.band = { ...me };
     if (this.mode === 'full') {
-      const h = Math.min(me.h * 0.42, 130 * dpr), w = h * 0.8, gap = 10 * dpr;
+      const h = Math.min(me.h * 0.5, 150 * dpr), w = h * 0.8, gap = 10 * dpr;
       this.band = { x: me.x + me.w - w - gap, y: me.y + me.h - h - gap, w, h };
     }
   }
@@ -81,11 +87,14 @@ export class Stage extends Phaser.Scene {
   placeClip(dpr) {
     const on = this.clip && !this.menu;
     this.clipBox.classList.toggle('off', !on);
+    this.seekBar.hidden = !on;
     if (!on) return;
-    this.titleText.setFontSize((this.wide ? 30 : 24) * dpr).setPosition(16 * dpr, 14 * dpr);
-    this.subText.setFontSize((this.wide ? 22 : 19) * dpr).setPosition(16 * dpr, (this.wide ? 58 : 66) * dpr).setWordWrapWidth(this.coach.w - 32 * dpr, true);
+    this.titleText.setFontSize(24 * dpr).setPosition(16 * dpr, (this.wide ? 10 : 14) * dpr);
+    this.subText.setFontSize(19 * dpr).setPosition(16 * dpr, this.wide ? this.bar * 0.5 : 60 * dpr).setWordWrapWidth(this.coach.w - (this.wide ? 32 : 124) * dpr, true);
     const s = this.clipBox.style;
-    const f = this.film;
+    const f = this.film, b = this.seekBar.style;
+    const inset = this.mode === 'turn' ? 8 : 24; // 避開手機邊緣的返回手勢
+    b.left = `${this.seekAt.x / dpr + inset}px`; b.top = `${this.seekAt.y / dpr}px`; b.width = `${this.seekAt.w / dpr - inset * 2}px`;
     s.left = `${f.x / dpr}px`; s.top = `${f.y / dpr}px`; s.width = `${f.w / dpr}px`; s.height = `${f.h / dpr}px`;
   }
   update(_, dt) {
@@ -124,7 +133,7 @@ export class Stage extends Phaser.Scene {
 
     g.clear();
     const top = this.subText.text ? this.subText.y + this.subText.height : u * 6;
-    const size = Math.min((floorY - top - u * 2) * 0.86, coach.w * 0.72);
+    const size = Math.min((floorY - top - u * 2) * 0.8, coach.w * 0.72);
     if (!clip) this.figure(g, v.pose, coach.w / 2, floorY, size, v.pulse);
     else if (this.mode !== 'full') this.guide(g, v.pose);
 
@@ -146,30 +155,14 @@ export class Stage extends Phaser.Scene {
     const { band, bg } = this, full = this.mode === 'full';
     if (full) g.fillStyle(this.color.color, 0.9).fillRoundedRect(band.x, band.y, band.w, band.h, band.h * 0.08);
     else bg.fillStyle(this.color.color).fillRect(band.x, band.y, band.w, band.h);
-    const tall = this.mode === 'turn' ? Math.min(band.h * 0.9, band.w / 0.84) : Math.min(band.h * 0.84, band.w);
-    const cx = band.x + band.w / 2, ground = band.y + (band.h + tall) / 2;
+    // 手往上舉直約是身高的 1.17 倍，要留得下
+    const tall = Math.min(band.h * 0.8, band.w / (full ? 0.8 : 0.96));
+    const cx = band.x + band.w / 2, ground = band.y + band.h * 0.955;
     if (!full) bg.fillStyle(INK, 0.28).fillEllipse(cx, ground, tall * 0.62, tall * 0.08);
-    this.figure(g, pose, cx, ground, tall, 0);
+    this.figure(g, pose, cx, ground, tall, 0, this.view.hands);
   }
-  // 剪紙風人形；玩家左側的手腳是黃色，右側是藍色
-  figure(g, pose, cx, floor, size, pulse) {
-    const j = skeleton(pose);
-    const at = (p, upper) => [cx + p[0] * size, floor + p[1] * size + (upper ? pulse * size * 0.015 : 0)];
-    const thick = size * 0.075;
-    const parts = [];
-    for (const i of [4, 5, 6, 7]) parts.push([at(j[BONES[i][0]]), at(j[BONES[i][1]]), thick, sideColor(i)]);
-    const arms = [0, 1, 2, 3].map((i) => [at(j[BONES[i][0]], 1), at(j[BONES[i][1]], 1), thick * 0.85, sideColor(i)]);
-    for (const [a, b, t, c] of parts) this.bone(g, a, b, t, c);
-    const body = [at(j.lSh, 1), at(j.rSh, 1), at(j.rHip), at(j.lHip)].map(([x, y]) => new Phaser.Math.Vector2(x, y));
-    g.lineStyle(thick * 1.3, INK).strokePoints(body, true, true);
-    for (const p of body) g.fillStyle(INK).fillCircle(p.x, p.y, thick * 0.65);
-    g.fillStyle(INK).fillPoints(body, true);
-    const h = at(j.head, 1);
-    g.fillStyle(INK).fillCircle(h[0], h[1], size * 0.078);
-    const back = Math.cos(((pose[10] ?? 0) * Math.PI) / 180) < -0.1; // 背對時看到頭髮
-    g.fillStyle(back ? HAIR : CREAM).fillCircle(h[0], h[1], size * 0.064);
-    for (const [a, b, t, c] of arms) this.bone(g, a, b, t, c);
-  }
+  // 玩家左側的手腳是黃色，右側是藍色
+  figure(g, pose, cx, floor, size, pulse, hands) { drawFigure(g, pose, cx, floor, size, { pulse, hands }); }
   bone(g, a, b, thick, color) {
     for (const [t, c] of [[thick * 1.35, INK], [thick, color]]) {
       g.lineStyle(t, c).lineBetween(a[0], a[1], b[0], b[1]);
@@ -208,10 +201,10 @@ export class Stage extends Phaser.Scene {
 }
 function set(t, s) { if (t.text !== s) t.setText(s); }
 
-export function createStage(video, clipBox) {
+export function createStage(video, clipBox, seekBar) {
   const size = () => { window.__dpr = Math.min(window.devicePixelRatio || 1, 2); return [innerWidth * window.__dpr, innerHeight * window.__dpr].map(Math.round); };
   const [width, height] = size();
-  const stage = new Stage(video, clipBox);
+  const stage = new Stage(video, clipBox, seekBar);
   const ready = new Promise((r) => { stage.onReady = r; });
   const game = new Phaser.Game({
     type: Phaser.AUTO, parent: 'stage', transparent: true, banner: false, audio: { noAudio: true },

@@ -35,11 +35,11 @@ export const PARTS = [
       key(12.2, '轉完，手打平', [90, 90, 90, 90]),
       key(12.8, '停住', [90, 90, 90, 90], CLOSED),
     ] },
-  { id: 'v4', name: '遮臉比手勢', from: 13.25, to: 17.25, tip: '雙腳打開，左手橫放、右手遮臉，再把雙手收到胸前比手勢',
+  { id: 'v4', name: '遮臉比愛心', from: 13.25, to: 17.25, tip: '雙腳打開，左手橫放、右手遮臉，再用雙手在胸前比愛心',
     keys: [
       key(13.88, '左手橫放，右手遮臉', [25, -95, 25, 195], WIDE),
       key(14.5, '停住', [25, -95, 25, 195], WIDE),
-      key(15.32, '雙手在胸前比手勢', [45, -115, 45, -115], WIDE),
+      key(15.32, '雙手在胸前比愛心', [45, -115, 45, -115], WIDE),
       key(16.76, '左手舉起，右手叉腰', [40, 170, 50, -55], WIDE),
       key(17.12, '雙手舉到頭旁邊', [105, 165, 105, 190], WIDE),
     ] },
@@ -90,6 +90,30 @@ const DEMO = [
   at(22.4, all(50), CLOSED, 0, 810), at(22.76, all(25), CLOSED, 0, 930), at(23.12, [10, -12, 10, -12], CLOSED, 0, 1080),
   at(23.48, [40, -130, 40, -130], CLOSED, 0, 1080), at(23.84, [70, -105, 70, -105], [5, 5, -12, 92], -4, 1080), at(24.6, [70, -105, 70, -105], [5, 5, -12, 92], -4, 1080),
 ];
+// 手勢：[開始, 結束, 哪隻手（0 左 1 右）, 手形, 放的位置]，位置見 figure.js
+const HANDS = [
+  [1.28, 2.45, 0, 'open', 'cheek'], [1.28, 2.45, 1, 'fist'],
+  [3.55, 3.85, 0, 'open', 'face'], [3.55, 3.85, 1, 'open', 'face'],
+  [5.6, 6.4, 0, 'point', 'shh'], [5.6, 6.4, 1, 'fist'],
+  [13.52, 14.55, 0, 'fist'], [13.52, 14.55, 1, 'open', 'face'],
+  [14.96, 15.72, 0, 'heart', 'heart'], [14.96, 15.72, 1, 'heart', 'heart'],
+  [16.15, 16.75, 0, 'fist', 'chin'],
+  [17.4, 17.5, 0, 'open', 'face'], [17.4, 17.5, 1, 'open', 'face'],
+  [19.8, 20.2, 1, 'point'], [20.6, 21.1, 1, 'ya', 'ya'],
+  [23.84, 99, 0, 'heart', 'heart'], [23.84, 99, 1, 'heart', 'heart'],
+];
+const EASE = 0.2; // 手移到定位要花的秒數
+export function demoHands(t) {
+  return [0, 1].map((side) => {
+    let best = null;
+    for (const [from, to, s, shape, spot] of HANDS) {
+      if (s !== side) continue;
+      const w = Math.min(1, (t - from) / EASE + 1, (to - t) / EASE + 1);
+      if (w > (best?.w ?? 0)) best = { shape, spot, w: w * w * (3 - 2 * w) };
+    }
+    return best;
+  });
+}
 // 影片時間 t 的示範姿勢：靠近每一格時放慢，看得清楚定格
 export function demoPose(t) {
   const next = DEMO.findIndex((k) => k.t >= t);

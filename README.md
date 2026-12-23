@@ -12,7 +12,8 @@
 | 想改什麼 | 檔案 |
 | --- | --- |
 | 舞步、整首編排、速度 | `js/moves.js` |
-| 〈アイドル〉的姿勢時間表 | `js/idol.js` |
+| 〈アイドル〉的姿勢與手勢時間表 | `js/idol.js` |
+| 示範小人的長相與手勢畫法 | `js/figure.js` |
 | YouTube 播放 | `js/video.js` |
 | 音樂 | `js/song.js` |
 | 語音 | `js/voice.js`（使用手機內建語音） |

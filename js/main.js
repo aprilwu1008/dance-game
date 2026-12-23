@@ -5,7 +5,7 @@ import { IOS, PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
 import { Clip } from './video.js';
-import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoPose, nearestKey } from './idol.js';
+import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoPose, nearestKey } from './idol.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +15,7 @@ const MAX_TRIES = 5;
 
 const video = document.querySelector('video');
 const tracker = new PoseTracker(video);
-const stage = await createStage(video, $('clip'));
+const stage = await createStage(video, $('clip'), $('seek'));
 const clip = new Clip($('clip'));
 const view = stage.view;
 let song = null;
@@ -115,6 +115,23 @@ function say(text, options) {
   }
   return spoken;
 }
+function useSong() {
+  if (!song) { song = new Song(); song.setMuted(muted); }
+  return song;
+}
+// 靜音：音樂、語音、提示音和 YouTube 一起關；下次打開也記得
+let muted = false;
+function setMuted(on) {
+  muted = on;
+  song?.setMuted(on);
+  voice.setMuted(on);
+  clip.setMuted(on);
+  $('btn-mute').textContent = on ? '開聲音' : '靜音';
+  $('btn-mute').classList.toggle('on', on);
+  try { localStorage.setItem('muted', on ? '1' : ''); } catch { /* 無痕模式不能存 */ }
+}
+$('btn-mute').onclick = () => setMuted(!muted);
+{ let saved = null; try { saved = localStorage.getItem('muted'); } catch { /* 無痕模式 */ } setMuted(!!saved); }
 const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
 const PRAISE = ['太棒了！', '很好！', '漂亮！', '就是這樣！', '讚喔！'];
 const CHEER = ['加油！', '沒關係！', '跟著我！'];
@@ -133,7 +150,7 @@ function noticeMissing(dt, aloud = true) {
   if (lostFor > 2.5) { lostFor = -4; stage.pop('我看不到你', false); if (aloud) say('我看不到你，回到鏡頭前面來'); }
 }
 function clearView() {
-  Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL });
+  Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL, hands: null });
 }
 function show(id) {
   $('hud').hidden = !!id;
@@ -424,6 +441,32 @@ async function tell(text) {
   await wait(0.4);
   await loop(() => (voice.busy && !run.skip ? undefined : true));
 }
+// 影片進度條：拖曳時影片停住、小人跟著動，放開就從那裡繼續
+const seek = $('seek');
+let dragging = false, jump = null;
+seek.oninput = () => {
+  if (!run?.seekTo) return;
+  // 評分時只能往回拉；往前拉會跳過還沒跳的動作
+  if (!dragging) run.seekMax = run.scoring ? clip.time : Infinity;
+  if (+seek.value > run.seekMax) seek.value = run.seekMax;
+  dragging = true;
+  clip.pause();
+  clip.seek(+seek.value);
+  showDemo(+seek.value);
+};
+seek.onchange = () => {
+  if (!run?.seekTo) return;
+  const t = +seek.value;
+  dragging = false;
+  jump = { t, at: performance.now() };
+  clip.seek(t);
+  run.seekTo(t);
+  if (!paused) clip.resume();
+};
+function showDemo(t) {
+  view.pose = demoPose(t);
+  view.hands = demoHands(t);
+}
 // 播放一段影片；scored 時依影片時間評分，回傳各拍點結果
 async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
   const judge = new Judge(60 * rate, upperOnly), all = [];
@@ -431,22 +474,41 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
   const start = Math.max(0, from - 0.4 * rate);
   let begun = false, waited = 0, group = [], stuck = 0;
   run.clipOn = true;
+  run.scoring = scored;
+  Object.assign(seek, { min: start, max: to, value: start, disabled: true });
   clip.play(start, rate);
   const sub = view.sub;
+  // 拉進度條：小人立刻到位；評分時，從那裡開始重新計算
+  run.seekTo = (t) => {
+    showDemo(t);
+    if (!scored) return;
+    all.push(...judge.settle(Infinity));
+    all.splice(0, all.length, ...all.filter((e) => e.beat < t));
+    for (const k of KEYS) if (k.t >= t && k.t > from && k.t < to) judge.add(k.t, k.pose, k.part);
+    group = [];
+    showScore();
+  };
   await loop((dt) => {
     if (clip.error) throw clip.error;
+    if (dragging) return run.skip ? true : undefined;
     const t = clip.time;
+    if (jump) { // 播放器還沒跳到新位置前，時間不能採用
+      if (Math.abs(t - jump.t) > 0.4 && performance.now() - jump.at < 1500) return run.skip ? true : undefined;
+      jump = null;
+    }
     if (!begun) {
       waited += dt;
       // 有些手機第一次一定要親手點影片才會出聲
       if (waited > 2.5) view.sub = '請點一下影片，開始播放';
       if (!clip.playing || t < start - 0.3 || t > start + 2) return run.skip ? true : undefined;
       begun = true;
+      seek.disabled = false;
       view.sub = sub;
     }
     stuck = clip.playing ? 0 : stuck + dt;
     if (stuck > 2.5) view.sub = '影片停住了，點一下影片繼續';
-    view.pose = demoPose(t);
+    showDemo(t);
+    seek.value = t;
     const k = nearestKey(t, 0.45);
     if (cues && k) view.sub = k.cue;
     run.target = scored && k ? k.pose : null;
@@ -457,6 +519,10 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
     }
     return run.skip || clip.ended || t >= to ? true : undefined;
   });
+  seek.disabled = true;
+  run.seekTo = null;
+  dragging = false;
+  jump = null;
   clip.pause();
   run.clipOn = false;
   collect(judge.settle(Infinity));
@@ -471,8 +537,9 @@ async function playClip(from, to, rate, { scored = false, cues = true } = {}) {
       stage.pop(s >= 0.8 ? '太棒了！' : s >= VIDEO_PASS ? '不錯！' : '跟上來！', s >= VIDEO_PASS);
       group = [];
     }
-    if (done.length) view.score = `${Math.round(average(all) * 100)} 分`;
+    if (done.length) showScore();
   }
+  function showScore() { view.score = all.length ? `${Math.round(average(all) * 100)} 分` : null; }
 }
 // 每一小段：半速看一次，再跟著跳；過關或試滿 3 次就往下
 async function teachClip(parts) {
@@ -482,7 +549,7 @@ async function teachClip(parts) {
     run.skip = false;
     const step = `第 ${i + 1}/${parts.length} 段`;
     clipView(p.name, p.tip);
-    view.pose = demoPose(p.from);
+    showDemo(p.from);
     view.score = step;
     await tell(`${opener}${p.name}。${p.tip}。先看我跳`);
     opener = '';
@@ -505,7 +572,7 @@ async function teachClip(parts) {
 }
 async function danceClip(rate) {
   clipView(rate < 1 ? '慢一點，跳整首' : '原速，跳整首', '跟著影片，準備開始', 'full');
-  view.pose = demoPose(0);
+  showDemo(0);
   view.score = null;
   await tell(rate < 1 ? '放慢一點，跳整首。準備好就開始' : '原速跳整首。準備，開始');
   return playClip(0, VIDEO_END, rate, { scored: true });
@@ -541,8 +608,7 @@ async function start(kind) {
   landmarks = angles = null;
   let lock;
   try {
-    song ??= new Song();
-    song.unlock().catch(() => {});
+    useSong().unlock().catch(() => {});
     // 一定要在點按鈕的當下說第一句，手機才會放行後面的語音
     // YouTube 歌曲會先播影片，開場白留到站位時再說
     say(idol ? '先看一次影片' : kind === 'watch' ? '先看我跳一次' : HELLO, { now: true });
@@ -638,8 +704,8 @@ $('card-home').onclick = stop;
 $('btn-quit').onclick = stop;
 $('btn-skip').onclick = () => { if (run) run.skip = true; };
 $('btn-test').onclick = () => {
-  song ??= new Song();
-  song.unlock().catch(() => {});
+  if (muted) setMuted(false); // 要測試聲音，就先取消靜音
+  useSong().unlock().catch(() => {});
   song.start(FULL_BPM, (i) => (i < 1 ? 'B' : null));
   say(IOS ? '有聽到音樂嗎？' : '嗨！聽得到音樂和我的聲音嗎？', { now: true });
   $('test-note').hidden = false;
@@ -662,7 +728,7 @@ if (new URLSearchParams(location.search).has('debug')) {
   setInterval(() => {
     const t = tracker.stream?.getVideoTracks()[0], n = tracker.frames ?? 0;
     box.textContent = [
-      `第 7 版 畫面 ${drawn - lastDrawn}fps`,
+      `第 8 版 畫面 ${drawn - lastDrawn}fps`,
       `鏡頭 ${t ? `${t.readyState}${t.muted ? ' 中斷' : ''}` : '未開'} ${video.paused ? '暫停' : '播放'} ${n - last}fps ${tracker.width}x${tracker.height}`,
       `重連 ${tracker.recoveries} 重啟 ${tracker.restarts} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
       `音樂 ${song?.ctx.state ?? '-'} 語音 ${globalThis.speechSynthesis ? speechSynthesis.getVoices().length : '不支援'} ${voice.busy ? '說話中' : ''}`,

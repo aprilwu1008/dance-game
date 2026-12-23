@@ -1,0 +1,21 @@
+# 一首歌學會跳舞
+
+網頁體感跳舞教學。純靜態網頁，不需編譯；Phaser 3.90 與 MediaPipe Tasks Vision 1.5.0 由 CDN 載入。
+
+- 啟動：`npm start`，打開 http://localhost:8795
+- 測試：`npm test`
+- 沒有鏡頭時測流程：網址加 `?sim=good`、`?sim=half` 或 `?sim=idle`
+- 上線：把 `index.html`、`style.css`、`js/` 放到任何 HTTPS 靜態空間（鏡頭只能在 HTTPS 或 localhost 使用）
+
+| 想改什麼 | 檔案 |
+| --- | --- |
+| 舞步、整首編排、速度 | `js/moves.js` |
+| 音樂 | `js/song.js` |
+| 評分鬆緊、及格線 | `js/scoring.js` |
+| 教學流程與文字 | `js/main.js` |
+| 舞台畫面 | `js/stage.js` |
+
+## 隱私
+
+影像只在瀏覽器裡處理。MediaPipe 1.5.0 預設會把效能與使用量統計傳給 Google，官方要求先取得使用者同意；
+`index.html` 的 Content-Security-Policy 用 `connect-src` 擋掉了這個連線。放寬該設定前，請先加上告知與同意。

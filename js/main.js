@@ -1,0 +1,424 @@
+import { createStage, COLORS } from './stage.js';
+import { FINISH, FULL_BPM, FULL_SONG, MOVES, NEUTRAL, PRACTICE_BPM, SECTIONS, TEACH_BPM, keyPose, lerpPose } from './moves.js';
+import { Judge, LM, PASS, advice, average, limbAngles, matchPose } from './scoring.js';
+import { PoseTracker } from './pose.js';
+import { Song } from './song.js';
+import { fakeLandmarks, simPose } from './sim.js';
+
+const $ = (id) => document.getElementById(id);
+const sim = new URLSearchParams(location.search).get('sim');
+const LATENCY = sim ? 0 : 0.08; // 鏡頭畫面大約慢這麼多秒
+const MAX_TRIES = 5;
+
+const video = document.querySelector('video');
+const tracker = new PoseTracker(video);
+const stage = await createStage(video);
+const view = stage.view;
+let song = null;
+let upperOnly = false;
+let paused = false;
+let run = null; // 目前流程；離開時會被中止
+
+class Stopped extends Error {}
+
+// ---- 每個畫格 ----
+let landmarks = null, angles = null, attract = 0;
+stage.onFrame = (dt) => {
+  if (!run) { idleCoach(dt); return; }
+  if (paused) return;
+  try {
+    if (run.camera) readPlayer();
+    run.tick?.(dt / 1000);
+  } catch (e) { run?.fail(e); }
+};
+function readPlayer() {
+  if (sim) landmarks = fakeLandmarks(run.simPose ?? simPose(sim, view.pose), 640, 480);
+  else if (tracker.update()) landmarks = tracker.landmarks;
+  const width = sim ? 640 : tracker.width, height = sim ? 480 : tracker.height;
+  angles = limbAngles(landmarks, width, height);
+  view.player = { landmarks, width, height, sim: !!sim, match: run.target && angles ? matchPose(run.target, angles, upperOnly) : null };
+}
+const flat = Object.keys(MOVES).flatMap((id) => Array.from({ length: 8 }, (_, b) => keyPose(id, b)));
+function idleCoach(dt) {
+  attract += (dt / 1000) * 1.4;
+  view.pose = poseAt((b) => flat[b % flat.length], attract);
+  view.pulse = pulse(attract);
+}
+const pulse = (beat) => (1 - (beat - Math.floor(beat))) ** 2;
+// 整拍到位、停半拍，再滑向下一個姿勢
+function poseAt(get, beat) {
+  const b = Math.max(0, Math.floor(beat)), f = beat - b;
+  if (beat < 0 || f < 0.5) return get(b);
+  const t = (f - 0.5) * 2;
+  return lerpPose(get(b), get(b + 1), t * t * (3 - 2 * t));
+}
+
+// ---- 流程工具 ----
+// 每個畫格呼叫 fn，直到它回傳非 undefined 的值
+function loop(fn) {
+  const me = run;
+  if (!me || me.dead) return Promise.reject(new Stopped());
+  return new Promise((resolve, reject) => {
+    me.fail = (e) => { me.tick = null; reject(e); };
+    me.tick = (dt) => { const r = fn(dt); if (r !== undefined) { me.tick = null; resolve(r); } };
+  });
+}
+const wait = (sec) => { let t = 0; return loop((dt) => ((t += dt) >= sec ? true : undefined)); };
+
+let voice = null;
+const pickVoice = () => { voice = speechSynthesis.getVoices().find((v) => /^zh[-_](TW|Hant)/i.test(v.lang)) ?? null; };
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.addEventListener?.('voiceschanged', pickVoice); }
+function say(text) {
+  $('live').textContent = text;
+  if (!voice || !$('opt-voice').checked) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice; u.lang = voice.lang; u.rate = 1.1;
+  u.onstart = () => song?.duck(true);
+  u.onend = u.onerror = () => song?.duck(false);
+  speechSynthesis.speak(u);
+}
+function clearView() {
+  Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL });
+}
+function show(id) {
+  $('hud').hidden = !!id;
+  stage.menu = !!id;
+  stage.layout();
+  $('panel').hidden = !id;
+  for (const s of ['home', 'card']) $(s).hidden = s !== id;
+}
+
+// ---- 站好位置 ----
+async function calibrate() {
+  show(null);
+  clearView();
+  view.color = COLORS.I;
+  view.title = '先站好位置';
+  run.target = null;
+  run.simPose = NEUTRAL;
+  let held = 0, spoken = '', sayAt = 0;
+  await loop((dt) => {
+    const problem = placement();
+    held = problem ? 0 : held + dt;
+    view.sub = problem || '很好，站著別動';
+    view.count = problem ? '' : String(Math.max(1, Math.ceil(2 - held)));
+    sayAt -= dt;
+    if (view.sub !== spoken && sayAt <= 0) { spoken = view.sub; sayAt = 2.5; say(spoken); }
+    return held >= 2 ? true : undefined;
+  });
+  run.simPose = null;
+}
+function placement() {
+  if (!landmarks) return '站到鏡頭前面，讓我看到你';
+  const ok = (n) => { const p = landmarks[LM[n]]; return p.visibility >= 0.5 && p.x > 0.02 && p.x < 0.98 && p.y > 0.01 && p.y < 0.99; };
+  if (!['head', 'lSh', 'rSh', 'lHip', 'rHip'].every(ok)) return '再退後一點，讓上半身完整入鏡';
+  // 手舉直時大約比頭高出 0.7 個軀幹
+  const torso = landmarks[LM.lHip].y - landmarks[LM.lSh].y;
+  if (landmarks[LM.head].y < torso * 0.7) return '頭頂要留空間舉手，再退後一點，或把鏡頭往上轉';
+  if (upperOnly) return '';
+  if (!['lAn', 'rAn'].every(ok)) return '再退後一點，讓雙腳入鏡';
+  if (landmarks[LM.lAn].y - landmarks[LM.head].y < 0.35) return '太遠了，往前走一點';
+  return '';
+}
+
+// ---- 慢速教學：示範一個八拍，再跟著跳，做對才換下一個 ----
+async function teach(moves, title) {
+  const plan = [{ move: moves[0], demo: true }];
+  const music = moves.every((m) => SECTIONS[1].moves.includes(m)) ? 'B' : 'A';
+  let judge = new Judge(TEACH_BPM, upperOnly), recent = [], index = 0, tries = 0, at = -1, done = false, decided = -1;
+  const forced = [];
+  run.skip = false;
+  $('btn-skip').hidden = false;
+  song.start(TEACH_BPM, (i) => (done && i >= plan.length ? null : music));
+  view.color = COLORS[music];
+  await loop(() => {
+    const beat = song.beat();
+    const eight = Math.max(0, Math.floor(beat / 8));
+    const cur = plan[Math.min(eight, plan.length - 1)];
+    if (eight !== at && eight < plan.length) {
+      at = eight;
+      if (!cur.demo) for (let b = 0; b < 8; b++) judge.add(eight * 8 + b, keyPose(cur.move, b), cur.move);
+      const m = MOVES[cur.move];
+      view.title = m.name;
+      if (cur.demo) { view.sub = `先看一次：${m.tip}`; say(`${m.name}。${m.tip}`); }
+      else if (tries === 0) { view.sub = `換你跟著跳。${m.tip}`; say('換你跳'); }
+    }
+    dancePose(beat, (b) => keyPose((plan[b >> 3] ?? cur).move, b % 8));
+    run.target = cur.demo ? null : keyPose(cur.move, Math.max(0, Math.round(beat)) % 8);
+    view.score = `${title} ${Math.min(index + 1, moves.length)}/${moves.length}`;
+    judge.feed(beat - (LATENCY * TEACH_BPM) / 60, angles);
+    recent.push(...judge.settle(beat));
+
+    if (run.skip && !done) {
+      run.skip = false;
+      forced.push(moves[index]);
+      index++; tries = 0; recent = []; judge = new Judge(TEACH_BPM, upperOnly);
+      if (index >= moves.length) { song.stop(); return true; }
+      // 從下一個八拍開始換動作；這一拍之前決定過的也一併改掉
+      decided = eight;
+      plan.length = eight + 1;
+      plan.push({ move: moves[index], demo: true });
+    }
+    // 每個八拍快結束時，決定下一個八拍要做什麼
+    if (!done && beat >= eight * 8 + 7.6 && decided < eight) {
+      decided = eight;
+      if (cur.demo) plan.push({ move: cur.move });
+      else {
+        const s = average(recent), hint = advice(recent);
+        recent = []; tries++;
+        const pass = s >= PASS;
+        if (pass || tries >= MAX_TRIES) {
+          if (pass) { stage.pop('學會了！', true); stage.burst(); } else { forced.push(cur.move); stage.pop('先往下學，等一下再練', false); }
+          index++; tries = 0;
+          if (index < moves.length) plan.push({ move: moves[index], demo: true });
+          else done = true;
+        } else {
+          stage.pop(s >= PASS - 0.2 ? '差一點，再來一次' : '沒關係，再來一次', false);
+          view.sub = hint || MOVES[cur.move].tip;
+          say(hint || '再來一次');
+          plan.push({ move: cur.move });
+        }
+      }
+    }
+    return done && beat >= plan.length * 8 + 1 ? true : undefined;
+  });
+  song.stop();
+  $('btn-skip').hidden = true;
+  run.target = null;
+  return forced;
+}
+function dancePose(beat, get) {
+  view.pose = poseAt(get, beat);
+  view.pulse = beat < 0 ? 0 : pulse(beat);
+  view.count = beat < 0 ? '' : String((Math.floor(beat) % 8) + 1);
+}
+
+// ---- 照拍子跳一段（練習、整首、只看示範共用） ----
+async function dance(eights, bpm, { scored = true, title } = {}) {
+  const judge = new Judge(bpm, upperOnly), all = [];
+  const total = eights.length * 8;
+  const last = eights.length === FULL_SONG.length ? FINISH : NEUTRAL;
+  const get = (b) => (b >= total ? last : keyPose(eights[b >> 3].move, b % 8));
+  eights.forEach((e, i) => { if (e.move) for (let b = 0; b < 8; b++) judge.add(i * 8 + b, keyPose(e.move, b), e.move); });
+  let group = [], at = -1;
+  song.start(bpm, (i) => eights[i]?.music ?? null);
+  await loop(() => {
+    const beat = song.beat();
+    const i = Math.min(eights.length - 1, Math.max(0, Math.floor(beat / 8)));
+    const cur = eights[i], next = eights[i + 1];
+    if (i !== at) {
+      at = i;
+      view.color = COLORS[cur.music];
+      view.title = cur.move ? MOVES[cur.move].name : title;
+      view.sub = cur.move ? '' : '聽節拍，準備開始';
+    }
+    dancePose(beat, get);
+    if (beat >= total) { view.count = ''; view.title = '漂亮收尾！'; }
+    view.next = next ? { name: MOVES[next.move].name, pose: keyPose(next.move, 0), progress: Math.max(0, (beat % 8) / 8) } : null;
+    if (scored) {
+      run.target = cur.move && beat < total ? keyPose(cur.move, Math.max(0, Math.round(beat)) % 8) : null;
+      judge.feed(beat - (LATENCY * bpm) / 60, angles);
+      for (const e of judge.settle(beat)) {
+        all.push(e); group.push(e);
+        if (group.length === 4) {
+          const s = average(group);
+          stage.pop(s >= 0.85 ? '太棒了！' : s >= PASS ? '不錯！' : '跟上來！', s >= PASS);
+          group = [];
+        }
+      }
+      view.score = all.length ? `${Math.round(average(all) * 100)} 分` : null;
+    }
+    return beat >= total + 3 ? true : undefined;
+  });
+  song.stop();
+  run.target = null;
+  return all;
+}
+
+// ---- 結果卡：可以點按鈕，也可以舉手選 ----
+async function card({ title, text = '', list = [], right, left }) {
+  clearView();
+  view.color = COLORS.C;
+  $('card-title').textContent = title;
+  $('card-text').textContent = text;
+  $('card-list').replaceChildren(...list.map(({ name, score, tip }) => {
+    const li = document.createElement('li');
+    li.className = tip ? 'weak' : '';
+    li.append(name, document.createElement('i'), Object.assign(document.createElement('b'), { textContent: score }));
+    li.children[0].style.setProperty('--v', `${score}%`);
+    if (tip) li.append(Object.assign(document.createElement('span'), { textContent: tip }));
+    return li;
+  }));
+  const hands = run.camera && !sim;
+  $('card-right').textContent = (hands ? '舉右手：' : '') + right;
+  $('card-left').textContent = (hands ? '舉左手：' : '') + left;
+  show('card');
+  $('card-title').focus();
+  $('panel').scrollTop = 0;
+  let choice, armed = false, beat = 0;
+  const hold = { right: 0, left: 0 };
+  $('card-right').onclick = () => { choice = 'right'; };
+  $('card-left').onclick = () => { choice = 'left'; };
+  const picked = await loop((dt) => {
+    beat += dt * 1.6;
+    view.pose = poseAt((b) => flat[b % flat.length], beat);
+    view.pulse = pulse(beat);
+    const up = { left: hands && raised('l'), right: hands && raised('r') };
+    if (!up.left && !up.right) armed = true; // 先放下手才開始算，避免收尾動作誤觸
+    for (const s of ['left', 'right']) {
+      const only = armed && up[s] && !up[s === 'left' ? 'right' : 'left'];
+      hold[s] = only ? hold[s] + dt : 0;
+      $(`card-${s}`).style.setProperty('--hold', Math.min(1, hold[s] / 1.5));
+      if (hold[s] >= 1.5) choice = s;
+    }
+    return choice;
+  });
+  for (const s of ['left', 'right']) $(`card-${s}`).style.setProperty('--hold', 0);
+  show(null);
+  clearView();
+  return picked;
+}
+function raised(s) {
+  if (!landmarks) return false;
+  const wr = landmarks[LM[`${s}Wr`]], sh = landmarks[LM[`${s}Sh`]];
+  return wr.visibility >= 0.5 && wr.y < landmarks[LM.head].y && wr.y < sh.y;
+}
+
+function report(events) {
+  const total = Math.round(average(events) * 100);
+  const rows = Object.keys(MOVES).map((id) => {
+    const own = events.filter((e) => e.move === id);
+    return { id, name: MOVES[id].name, score: Math.round(average(own) * 100), own };
+  });
+  const weak = rows.filter((r) => r.score < 80).sort((a, b) => a.score - b.score).slice(0, 3);
+  for (const r of weak) r.tip = advice(r.own) || MOVES[r.id].tip;
+  const title = total >= 85 ? `${total} 分，跳得很好！` : total >= 65 ? `${total} 分，你跳完了！` : `${total} 分，再練一下會更好`;
+  const text = weak.length ? `先練「${weak.map((r) => r.name).join('」「')}」，進步最快。` : '每個動作都到位了，換個朋友來挑戰吧。';
+  return { title, text, list: rows, weak: weak.map((r) => r.id) };
+}
+
+// ---- 主流程 ----
+async function learn() {
+  for (const s of SECTIONS) {
+    await teach(s.moves, s.title);
+    for (;;) {
+      clearView();
+      say(`${s.title}學完了，連起來跳一次`);
+      const music = s.id;
+      const events = await dance([{ music: 'I', move: null }, ...s.moves.map((move) => ({ music, move }))], PRACTICE_BPM, { title: `${s.title}連起來跳` });
+      const score = Math.round(average(events) * 100);
+      const last = s === SECTIONS[1];
+      const pick = await card({
+        title: `${s.title}：${score} 分`,
+        text: score >= 65 ? '四個動作都接起來了。' : '有點趕不上很正常，再跳一次會更順。',
+        right: last ? '跳整首' : '學第二段', left: '這段再跳一次',
+      });
+      if (pick === 'right') break;
+    }
+  }
+}
+async function perform() {
+  for (;;) {
+    clearView();
+    say('整首歌，準備開始');
+    const r = report(await dance(FULL_SONG, FULL_BPM, { title: '跳整首' }));
+    say(r.title);
+    const canPractice = r.weak.length > 0;
+    const pick = await card({ ...r, right: '再跳一次', left: canPractice ? '練習弱的動作' : '從頭學一遍' });
+    if (pick === 'left') { if (canPractice) await teach(r.weak, '加強'); else await learn(); }
+  }
+}
+async function start(kind) {
+  const me = (run = { camera: false, dead: false, fail() {} });
+  upperOnly = $('opt-upper').checked;
+  paused = false;
+  landmarks = angles = null;
+  let lock;
+  try {
+    song ??= new Song();
+    song.unlock();
+    show(null);
+    clearView();
+    $('btn-skip').hidden = true;
+    navigator.wakeLock?.request('screen').then((l) => { if (me.dead) l.release(); else lock = l; }).catch(() => {});
+    if (kind === 'watch') {
+      for (;;) {
+        await dance(FULL_SONG, FULL_BPM, { scored: false, title: '看一次示範' });
+        if (await card({ title: '看完了，換你試試', right: '再看一次', left: '開鏡頭開始學' }) === 'left') { kind = 'learn'; break; }
+        me.camera = false;
+      }
+    }
+    if (!sim) {
+      view.title = '打開鏡頭';
+      view.sub = '請在瀏覽器跳出的視窗按「允許」';
+      await tracker.openCamera();
+      if (me.dead) throw new Stopped();
+      view.title = '準備中';
+      view.sub = '第一次需要下載動作辨識模型，請等一下';
+      await tracker.loadModel();
+      if (me.dead) throw new Stopped();
+    }
+    me.camera = true;
+    await calibrate();
+    if (kind === 'learn') await learn();
+    await perform();
+  } catch (e) {
+    if (e instanceof Stopped || me.dead) return;
+    console.error(e);
+    failed(e);
+  } finally {
+    lock?.release();
+  }
+}
+function stop() {
+  if (paused) togglePause(false);
+  const me = run;
+  run = null;
+  if (me) { me.dead = true; me.fail(new Stopped()); }
+  song?.stop();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  tracker.closeCamera();
+  clearView();
+  view.color = COLORS.A;
+  show('home');
+}
+function failed(e) {
+  stop();
+  const [title, text] = {
+    NotAllowedError: ['鏡頭沒有打開', '請點網址列旁的鏡頭圖示，改成「允許」，再試一次。'],
+    NotFoundError: ['找不到鏡頭', '請接上鏡頭，或換成手機、筆電再試一次。'],
+    NotReadableError: ['鏡頭正在被使用', '請關掉其他使用鏡頭的程式（例如視訊會議），再試一次。'],
+    InsecureContext: ['這個網址不能用鏡頭', '請改用 https 開頭的網址。'],
+    ModelError: ['動作辨識載入失敗', '請確認網路連線，再試一次。'],
+  }[e.name] ?? ['出了一點問題', '請重新整理頁面再試一次。'];
+  $('card-title').textContent = title;
+  $('card-text').textContent = text;
+  $('card-list').replaceChildren();
+  $('card-right').textContent = '再試一次';
+  $('card-left').textContent = '只看示範，不開鏡頭';
+  $('card-right').onclick = () => start('learn');
+  $('card-left').onclick = () => start('watch');
+  show('card');
+  $('card-title').focus();
+}
+function togglePause(on = !paused) {
+  if (!run || on === paused) return;
+  paused = on;
+  $('btn-pause').textContent = on ? '繼續' : '暫停';
+  if (on) { song.pause(); stage.pop('暫停中', false, true); } else { song.resume(); stage.popText.setAlpha(0); }
+}
+
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => start(b.dataset.go);
+$('card-home').onclick = stop;
+$('btn-quit').onclick = stop;
+$('btn-skip').onclick = () => { if (run) run.skip = true; };
+$('btn-pause').onclick = () => togglePause();
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && run) stop();
+  if (e.key === ' ' && run && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePause(); }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && $('panel').hidden) togglePause(true); });
+view.color = COLORS.A;
+show('home');
+if (sim) window.__dance = { view, stage, song: () => song, run: () => run, tracker };

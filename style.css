@@ -1,0 +1,52 @@
+:root { --ink: #1c1a27; --cream: #fff3dc; --yellow: #ffd43b; --blue: #7fdcff; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--cream);
+  font-family: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+#stage { position: fixed; inset: 0; pointer-events: none; }
+#stage canvas { display: block; }
+#camera { position: fixed; overflow: hidden; background: #34313f; }
+#camera video { position: absolute; height: 100%; left: 50%; transform: translateX(-50%) scaleX(-1); filter: brightness(.72); }
+
+button { font: inherit; font-weight: 700; color: var(--cream); background: transparent; border: 2px solid currentColor;
+  border-radius: 12px; padding: .6em 1em; min-height: 48px; cursor: pointer; }
+button:hover { background: rgb(255 243 220 / .14); }
+button:focus-visible, input:focus-visible { outline: 4px solid var(--blue); outline-offset: 3px; }
+
+#hud { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; z-index: 2; }
+#hud button { background: rgb(28 26 39 / .82); border-color: transparent; }
+#hud button:hover { background: var(--ink); }
+
+#panel { position: fixed; right: 0; bottom: 0; width: 50%; height: 100%; display: flex; overflow-y: auto; background: var(--ink); z-index: 1;
+  padding: 24px clamp(20px, 5vw, 72px); }
+#panel section { margin: auto 0; width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 14px; }
+h1, h2 { margin: 0; line-height: 1.12; font-weight: 900; text-wrap: balance; }
+h1 { font-size: clamp(2.4rem, 5.6vw, 5rem); }
+h2 { font-size: clamp(1.9rem, 4vw, 3.6rem); outline: none; }
+p { margin: 0 0 6px; font-size: clamp(1.05rem, 1.6vw, 1.4rem); line-height: 1.6; white-space: pre-line; }
+#panel button { position: relative; overflow: hidden; font-size: clamp(1.1rem, 1.7vw, 1.5rem); text-align: left; }
+#panel button.main { background: var(--yellow); color: var(--ink); border-color: var(--yellow); }
+#panel button.main:hover { background: #ffe07a; }
+/* 舉手選擇時的進度 */
+#panel button::after { content: ""; position: absolute; inset: auto 0 0 0; height: 8px; background: var(--blue); transform: scaleX(var(--hold, 0)); transform-origin: left; }
+#panel button.main::after { background: #f0563d; }
+label { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 1.05rem; }
+input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--yellow); }
+small { font-size: .95rem; line-height: 1.6; opacity: .85; }
+ol { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 8px; }
+ol:empty { display: none; }
+li { display: grid; grid-template-columns: 6em 1fr 2.2em; align-items: center; gap: 12px; font-weight: 700; }
+li i { height: 12px; border-radius: 6px; background: rgb(255 243 220 / .16); overflow: hidden; }
+li i::before { content: ""; display: block; height: 100%; width: var(--v); background: var(--blue); }
+li.weak i::before { background: var(--yellow); }
+li b { text-align: right; font-variant-numeric: tabular-nums; }
+li span { grid-column: 1 / -1; font-weight: 400; margin-top: -4px; }
+#live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (max-aspect-ratio: 1/1) {
+  #panel { width: 100%; height: 62%; padding: 18px 20px; }
+  #panel section { gap: 10px; }
+  #card-list { order: 1; margin-top: 8px; } /* 手機先看到按鈕，分數明細往下捲 */
+  h1 br { display: none; }
+  h1 { font-size: 2.1rem; }
+}

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- connect-src 只放行載入模型的網域：影像與 MediaPipe 的使用統計都送不出去 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:">
+<title>一首歌學會跳舞</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="camera"><video playsinline muted></video></div>
+<div id="stage" aria-hidden="true"></div>
+
+<nav id="hud" hidden>
+  <button id="btn-skip" type="button">跳過</button>
+  <button id="btn-pause" type="button">暫停</button>
+  <button id="btn-quit" type="button">離開</button>
+</nav>
+
+<main id="panel">
+  <section id="home">
+    <h1>一首歌<br>學會跳舞</h1>
+    <p>8 個動作，先慢慢學，再跳完整首。打開鏡頭，退後到全身入鏡就能開始。</p>
+    <button class="main" data-go="learn" type="button">從頭開始學</button>
+    <button data-go="dance" type="button">我會了，直接跳</button>
+    <button data-go="watch" type="button">只看示範，不開鏡頭</button>
+    <label><input id="opt-upper" type="checkbox"> 空間不夠，只跳上半身</label>
+    <label><input id="opt-voice" type="checkbox" checked> 語音提示</label>
+    <small>影像只在你的裝置上處理，不會上傳或錄影。跳之前先清出左右各一大步的空間。</small>
+  </section>
+  <section id="card" hidden>
+    <h2 id="card-title" tabindex="-1"></h2>
+    <p id="card-text"></p>
+    <ol id="card-list"></ol>
+    <button class="main" id="card-right" type="button"></button>
+    <button id="card-left" type="button"></button>
+    <button id="card-home" type="button">回首頁</button>
+  </section>
+</main>
+<div id="live" role="status" aria-live="polite"></div>
+<noscript>這個遊戲需要開啟 JavaScript。</noscript>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js" integrity="sha384-AvQiDMZAVLda3VtAoU5MCfBz8pzXhteb2CiUJeKBmPlWzpXj1uJ96Km11+YuFNu/" crossorigin="anonymous"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

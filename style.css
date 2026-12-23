@@ -16,15 +16,16 @@ button { font: inherit; font-weight: 700; color: var(--cream); background: trans
 button:hover { background: rgb(255 243 220 / .14); }
 button:focus-visible, input:focus-visible { outline: 4px solid var(--blue); outline-offset: 3px; }
 
-#hud { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; z-index: 2; }
-#hud button { background: rgb(28 26 39 / .82); border-color: transparent; }
-#hud button:hover { background: var(--ink); }
-
-/* 首頁放左上角；遊戲中放在「離開」下面 */
-#btn-mute { position: fixed; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); background: rgb(28 26 39 / .82); border-color: transparent; }
-#btn-mute:hover { background: var(--ink); }
+/* 遊戲中的按鈕排成一排，靜音固定在最右邊；首頁只有靜音，放左上角 */
+#hud { position: fixed; top: max(6px, env(safe-area-inset-top)); right: calc(max(10px, env(safe-area-inset-right)) + 50px); display: flex; gap: 6px; z-index: 2; }
+#hud button, #btn-mute { height: 44px; min-width: 44px; min-height: 0; padding: 0; background: rgb(28 26 39 / .82); border-color: transparent; }
+#hud #btn-skip { padding: 0 10px; }
+#hud button:hover, #btn-mute:hover { background: var(--ink); }
+#hud svg, #btn-mute svg { display: block; width: 24px; height: 24px; margin: auto; fill: currentColor; }
+#hud .on .a, #btn-mute.on .a, button:not(.on) > svg .b { display: none; }
+#btn-mute { position: fixed; z-index: 2; top: max(6px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); }
 #btn-mute.on { background: var(--yellow); color: var(--ink); }
-#hud:not([hidden]) ~ #btn-mute { left: auto; right: max(12px, env(safe-area-inset-right)); top: calc(max(12px, env(safe-area-inset-top)) + 54px); }
+#hud:not([hidden]) ~ #btn-mute { left: auto; right: max(10px, env(safe-area-inset-right)); }
 #seek { position: fixed; z-index: 2; height: 44px; margin: 0; background: transparent; accent-color: var(--yellow); cursor: pointer; touch-action: none; }
 #seek:disabled { opacity: .5; }
 

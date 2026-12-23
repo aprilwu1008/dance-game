@@ -126,7 +126,7 @@ function setMuted(on) {
   song?.setMuted(on);
   voice.setMuted(on);
   clip.setMuted(on);
-  $('btn-mute').textContent = on ? '開聲音' : '靜音';
+  $('btn-mute').ariaLabel = on ? '開聲音' : '靜音';
   $('btn-mute').classList.toggle('on', on);
   try { localStorage.setItem('muted', on ? '1' : ''); } catch { /* 無痕模式不能存 */ }
 }
@@ -694,7 +694,8 @@ function failed(e) {
 function togglePause(on = !paused) {
   if (!run || on === paused) return;
   paused = on;
-  $('btn-pause').textContent = on ? '繼續' : '暫停';
+  $('btn-pause').ariaLabel = on ? '繼續' : '暫停';
+  $('btn-pause').classList.toggle('on', on);
   if (stage.clip) { if (on) clip.pause(); else if (run.clipOn) clip.resume(); }
   if (on) { voice.stop(); song.pause(); stage.pop('暫停中', false, true); } else { tracker.frameAt = performance.now(); song.resume(); stage.popText.setAlpha(0); }
 }
@@ -728,7 +729,7 @@ if (new URLSearchParams(location.search).has('debug')) {
   setInterval(() => {
     const t = tracker.stream?.getVideoTracks()[0], n = tracker.frames ?? 0;
     box.textContent = [
-      `第 8 版 畫面 ${drawn - lastDrawn}fps`,
+      `第 9 版 畫面 ${drawn - lastDrawn}fps`,
       `鏡頭 ${t ? `${t.readyState}${t.muted ? ' 中斷' : ''}` : '未開'} ${video.paused ? '暫停' : '播放'} ${n - last}fps ${tracker.width}x${tracker.height}`,
       `重連 ${tracker.recoveries} 重啟 ${tracker.restarts} 亮度 ${Math.round(tracker.light ?? -1)} 偵測 ${tracker.delegate ?? '-'} ${Math.round(tracker.cost)}ms ${tracker.landmarks ? '有人' : '沒人'}`,
       `音樂 ${song?.ctx.state ?? '-'} 語音 ${globalThis.speechSynthesis ? speechSynthesis.getVoices().length : '不支援'} ${voice.busy ? '說話中' : ''}`,

@@ -6,7 +6,7 @@ import { LM } from './scoring.js';
 const INK = 0x1c1a27, CREAM = 0xfff3dc;
 export const COLORS = { I: 0x2f6f62, A: 0xf0563d, B: 0xd6337c, C: 0x2f6f62 };
 const FONT = '"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif';
-const BAR = 120; // 影片上方放文字和按鈕的高度
+const BAR = 56; // 影片上方放標題和按鈕的高度
 const SEEK = 44; // 影片進度條的高度
 const MIN_CLIP = 200; // YouTube 規定的最小播放器尺寸
 const sideColor = (i) => (i % 4 < 2 ? LEFT : RIGHT);
@@ -49,7 +49,7 @@ export class Stage extends Phaser.Scene {
     this.subText.setFontSize(u * 4.4).setPosition(pad, pad * 0.8 + u * 12).setWordWrapWidth(this.coach.w - pad * 2, true);
     this.countText.setFontSize(u * 72).setPosition(this.coach.w / 2, this.coach.h * 0.56);
     this.nextText.setFontSize(u * 4.6);
-    this.scoreText.setFontSize(u * 8).setPosition(this.me.x + pad, this.me.y + (this.wide ? 66 * dpr : pad)) /* 橫拿時避開右上角的按鈕 */;
+    this.scoreText.setFontSize(u * 8).setPosition(this.me.x + pad, this.me.y + pad);
     this.popText.setFontSize(u * 11).setPosition(this.me.x + this.me.w / 2, this.me.y + this.me.h * 0.86);
     this.placeClip(dpr);
     const s = this.video.parentElement.style;
@@ -60,7 +60,7 @@ export class Stage extends Phaser.Scene {
   // demo 看示範：影片／小人　turn 分段練習：小人（影片縮小播音樂）／鏡頭　full 跳整首：影片／鏡頭（小人在角落）
   stack(W, H, dpr) {
     const { coach, me } = this, min = MIN_CLIP * dpr, seek = SEEK * dpr;
-    const bar = (this.bar = Math.min(BAR * dpr, Math.max(76 * dpr, H - min - seek)));
+    const bar = BAR * dpr;
     if (this.mode === 'turn') {
       if (!this.wide) {
         coach.h = Math.max(bar + seek + min, H * 0.55);
@@ -72,30 +72,42 @@ export class Stage extends Phaser.Scene {
       return;
     }
     if (!this.wide) {
-      coach.h = bar + seek + Math.max(min, (H - bar - seek) * (this.mode === 'full' ? 0.5 : 0.64));
+      coach.h = bar + seek + Math.max(min, (H - bar - seek) * (this.mode === 'full' ? 0.5 : 0.66));
       Object.assign(me, { y: coach.h, h: H - coach.h });
     }
     this.film = { x: 0, y: bar, w: coach.w, h: coach.h - bar - seek };
     this.seekAt = { x: 0, y: coach.h - seek, w: coach.w };
-    this.band = { ...me };
+    const line = this.wide ? 0 : 50 * dpr; // 直拿時，小人上面留兩行說明
+    this.band = { ...me, y: me.y + line, h: me.h - line };
     if (this.mode === 'full') {
       const h = Math.min(me.h * 0.5, 150 * dpr), w = h * 0.8, gap = 10 * dpr;
       this.band = { x: me.x + me.w - w - gap, y: me.y + me.h - h - gap, w, h };
     }
   }
-  // YouTube 規定播放器不能被遮住：文字放在影片上方的橫條
+  // YouTube 規定播放器不能被遮住：標題放影片上方，說明放影片下方（橫拿時在標題右邊）
   placeClip(dpr) {
     const on = this.clip && !this.menu;
     this.clipBox.classList.toggle('off', !on);
     this.seekBar.hidden = !on;
     if (!on) return;
-    this.titleText.setFontSize(24 * dpr).setPosition(16 * dpr, (this.wide ? 10 : 14) * dpr);
-    this.subText.setFontSize(19 * dpr).setPosition(16 * dpr, this.wide ? this.bar * 0.5 : 60 * dpr).setWordWrapWidth(this.coach.w - (this.wide ? 32 : 124) * dpr, true);
+    this.titleText.setFontSize(21 * dpr).setPosition(16 * dpr, 14 * dpr);
+    this.scoreText.setFontSize(21 * dpr).setPosition(this.me.x + 16 * dpr, this.me.y + (this.wide ? 14 : 8) * dpr);
+    this.subText.setFontSize((this.wide ? 15 : 17) * dpr);
+    this.subAt = null;
     const s = this.clipBox.style;
     const f = this.film, b = this.seekBar.style;
     const inset = this.mode === 'turn' ? 8 : 24; // 避開手機邊緣的返回手勢
     b.left = `${this.seekAt.x / dpr + inset}px`; b.top = `${this.seekAt.y / dpr}px`; b.width = `${this.seekAt.w / dpr - inset * 2}px`;
     s.left = `${f.x / dpr}px`; s.top = `${f.y / dpr}px`; s.width = `${f.w / dpr}px`; s.height = `${f.h / dpr}px`;
+  }
+  // 說明接在分數（橫拿時是標題）右邊，寬度跟著變
+  placeSub() {
+    const dpr = window.__dpr, { wide, me, coach } = this, before = wide ? this.titleText : this.scoreText;
+    const x = before.text ? before.x + before.width + 14 * dpr : before.x;
+    const y = before.y + (wide ? -4 : 2) * dpr, w = (wide ? coach.w : me.x + me.w) - x - 12 * dpr;
+    if (this.subAt === `${x} ${y} ${w}`) return;
+    this.subAt = `${x} ${y} ${w}`;
+    this.subText.setPosition(x, y).setWordWrapWidth(w, true);
   }
   update(_, dt) {
     this.onFrame?.(dt);
@@ -130,6 +142,8 @@ export class Stage extends Phaser.Scene {
     set(this.titleText, v.title); set(this.subText, v.sub); set(this.countText, clip ? '' : v.count);
     this.countText.setScale(1 + v.pulse * 0.06);
     set(this.scoreText, v.score == null ? '' : String(v.score));
+    if (clip) this.placeSub();
+    this.subText.setStroke('#1c1a27', clip && this.mode !== 'demo' ? 4 * window.__dpr : 0); // 疊在鏡頭上也看得清楚
 
     g.clear();
     const top = this.subText.text ? this.subText.y + this.subText.height : u * 6;
@@ -154,7 +168,7 @@ export class Stage extends Phaser.Scene {
   guide(g, pose) {
     const { band, bg } = this, full = this.mode === 'full';
     if (full) g.fillStyle(this.color.color, 0.9).fillRoundedRect(band.x, band.y, band.w, band.h, band.h * 0.08);
-    else bg.fillStyle(this.color.color).fillRect(band.x, band.y, band.w, band.h);
+    else if (this.mode === 'demo') bg.fillStyle(this.color.color).fillRect(this.me.x, this.me.y, this.me.w, this.me.h);
     // 手往上舉直約是身高的 1.17 倍，要留得下
     const tall = Math.min(band.h * 0.8, band.w / (full ? 0.8 : 0.96));
     const cx = band.x + band.w / 2, ground = band.y + band.h * 0.955;
@@ -202,12 +216,13 @@ export class Stage extends Phaser.Scene {
 function set(t, s) { if (t.text !== s) t.setText(s); }
 
 export function createStage(video, clipBox, seekBar) {
-  const size = () => { window.__dpr = Math.min(window.devicePixelRatio || 1, 2); return [innerWidth * window.__dpr, innerHeight * window.__dpr].map(Math.round); };
+  const size = () => { window.__dpr = Math.min(window.devicePixelRatio || 1, 3); return [innerWidth * window.__dpr, innerHeight * window.__dpr].map(Math.round); };
   const [width, height] = size();
   const stage = new Stage(video, clipBox, seekBar);
   const ready = new Promise((r) => { stage.onReady = r; });
   const game = new Phaser.Game({
-    type: Phaser.AUTO, parent: 'stage', transparent: true, banner: false, audio: { noAudio: true },
+    type: Phaser.CANVAS, // WebGL 在 iPhone 上沒有邊緣平滑，小人會有鋸齒
+    parent: 'stage', transparent: true, banner: false, audio: { noAudio: true },
     scale: { mode: Phaser.Scale.NONE, width, height, zoom: 1 / window.__dpr }, scene: stage,
   });
   addEventListener('resize', () => { const [w, h] = size(); game.scale.setZoom(1 / window.__dpr); game.scale.resize(w, h);

@@ -1,6 +1,6 @@
 import { createStage, COLORS } from './stage.js';
 import { FINISH, FULL_BPM, FULL_SONG, MOVES, NEUTRAL, PRACTICE_BPM, SECTIONS, TEACH_BPM, keyPose, lerpPose } from './moves.js';
-import { Judge, LM, PASS, advice, average, limbAngles, matchPose } from './scoring.js';
+import { Judge, LM, PASS, advice, average, limbAngles, matchPose, mistake } from './scoring.js';
 import { IOS, PoseTracker } from './pose.js';
 import { Song } from './song.js';
 import { Voice } from './voice.js';
@@ -10,7 +10,7 @@ import { PARTS, VIDEO_END, VIDEO_ID, VIDEO_PASS, KEYS, demoHands, demoNote, demo
 import { bodyAt } from './idol-motion.js';
 import { fakeLandmarks, simPose } from './sim.js';
 
-const VERSION = 14; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
+const VERSION = 15; // 每次發佈要和 version.json 一起加 1，手機才會自動更新
 const $ = (id) => document.getElementById(id);
 const sim = new URLSearchParams(location.search).get('sim');
 const LATENCY = sim ? 0 : 0.11; // 鏡頭加上背景辨識，大約慢這麼多秒
@@ -116,7 +116,7 @@ function say(text, options) {
   const spoken = voice.say(text, options);
   if (IOS && !waiting && text) {
     song?.cue(/換你跳/.test(text) ? 'go' : /學會了|太棒|很好|漂亮|就是這樣|讚/.test(text) ? 'good' : 'hint');
-    if (text.length <= 12 && run) stage.pop(text, true); // 長句已經寫在上方
+    if (text.length <= 12 && run && !options?.shown) stage.pop(text, true); // 長句已經寫在上方
   }
   return spoken;
 }
@@ -154,8 +154,22 @@ function noticeMissing(dt, aloud = true) {
   lostFor = landmarks ? 0 : lostFor + dt;
   if (lostFor > 2.5) { lostFor = -4; stage.pop('我看不到你', false); if (aloud) say('我看不到你，回到鏡頭前面來'); }
 }
+// 跳錯當下就說哪裡要改；做對了就收掉。aloud：同時唸出來（iPhone 是提示音）
+let fixAt = 0, fixSaid = 0;
+function correct(done, bar, aloud = false) {
+  if (!landmarks) { view.fix = null; return; }
+  for (const e of done) {
+    const now = performance.now(), text = mistake(e, bar);
+    if (!text) { if (now - fixAt > 700) view.fix = null; continue; }
+    // 每句至少留 1.4 秒，才來得及看
+    if (view.fix && now < view.fix.until && text !== view.fix.text && now - fixAt < 1400) continue;
+    view.fix = { text, until: now + 2400 };
+    fixAt = now;
+    if (aloud && now - fixSaid > 5000) { fixSaid = now; say(text, { chatter: true, shown: true }); }
+  }
+}
 function clearView() {
-  Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL, hands: null });
+  Object.assign(view, { count: '', title: '', sub: '', next: null, score: null, player: null, pulse: 0, pose: NEUTRAL, hands: null, fix: null });
 }
 // 學習時的「上一段／下一段」；最後一段的下一步是把動作連起來跳
 function showSteps(index, count, last) {
@@ -247,7 +261,9 @@ async function teach(moves, title) {
     run.target = cur.demo ? null : keyPose(cur.move, Math.max(0, Math.round(beat)) % 8);
     view.score = `${title} ${Math.min(index + 1, moves.length)}/${moves.length}`;
     judge.feed(beat - (LATENCY * TEACH_BPM) / 60, angles);
-    recent.push(...judge.settle(beat));
+    const settled = judge.settle(beat);
+    recent.push(...settled);
+    correct(settled, PASS);
     if (!cur.demo) noticeMissing(dt);
     // 跳到一半就先給回應
     if (!cur.demo && recent.length === 4 && checked !== eight) {
@@ -295,6 +311,7 @@ async function teach(moves, title) {
     return done && beat >= plan.length * 8 + 1 ? true : undefined;
   });
   song.stop();
+  view.fix = null;
   showSteps(0, 0);
   run.target = null;
   return forced;
@@ -336,11 +353,13 @@ async function dance(eights, bpm, { scored = true, title } = {}) {
       if (cur.move && beat < total) noticeMissing(dt);
       run.target = cur.move && beat < total ? keyPose(cur.move, Math.max(0, Math.round(beat)) % 8) : null;
       judge.feed(beat - (LATENCY * bpm) / 60, angles);
-      for (const e of judge.settle(beat)) {
+      const settled = judge.settle(beat);
+      correct(settled, PASS);
+      for (const e of settled) {
         all.push(e); group.push(e);
         if (group.length === 4) {
           const s = average(group);
-          stage.pop(s >= 0.85 ? '太棒了！' : s >= PASS ? '不錯！' : '跟上來！', s >= PASS);
+          if (s >= PASS || !view.fix) stage.pop(s >= 0.85 ? '太棒了！' : s >= PASS ? '不錯！' : '跟上來！', s >= PASS);
           group = [];
           // 應援跟著下一次報動作一起說；每兩個動作一次，才不會太吵
           if (e.beat % 8 === 3) mood = i % 2 === 1 && landmarks ? pickOne(s >= PASS ? PRAISE : CHEER) : '';
@@ -555,15 +574,17 @@ async function playClip(from, to, rate, { scored = false, cues = true, from: pla
   player.pause();
   run.clipOn = false;
   collect(judge.settle(Infinity));
+  view.fix = null;
   run.target = null;
   return all;
 
   function collect(done) {
+    correct(done, VIDEO_PASS, player !== clip); // 播影片時不出聲，才不會蓋過歌曲
     for (const e of done) {
       all.push(e); group.push(e);
       if (group.length < 3) continue;
       const s = average(group);
-      stage.pop(s >= 0.8 ? '太棒了！' : s >= VIDEO_PASS ? '不錯！' : '跟上來！', s >= VIDEO_PASS);
+      if (s >= VIDEO_PASS || !view.fix) stage.pop(s >= 0.8 ? '太棒了！' : s >= VIDEO_PASS ? '不錯！' : '跟上來！', s >= VIDEO_PASS);
       group = [];
     }
     if (done.length) showScore();

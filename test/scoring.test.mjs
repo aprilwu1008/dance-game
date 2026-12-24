@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MOVES, NEUTRAL, FULL_SONG, FULL_BPM, SECTIONS, keyPose, mirror } from '../js/moves.js';
-import { Judge, PASS, advice, average, limbAngles, matchPose } from '../js/scoring.js';
-import { fakeLandmarks } from '../js/sim.js';
+import { Judge, PASS, advice, average, limbAngles, matchPose, mistake } from '../js/scoring.js';
+import { fakeLandmarks, simPose } from '../js/sim.js';
 
 const W = 640, H = 480;
 const see = (pose) => limbAngles(fakeLandmarks(pose, W, H), W, H);
@@ -44,4 +44,16 @@ test('整首歌約一分鐘，而且每個動作都有教', () => {
   assert.ok(sec > 55 && sec < 70);
   const taught = new Set(SECTIONS.flatMap((s) => s.moves));
   assert.ok(FULL_SONG.every((e) => !e.move || taught.has(e.move)));
+});
+
+test('跳錯的那一拍馬上說出錯的那隻手，跳對就不說', () => {
+  const wrong = (b) => simPose('wrong', keyPose('push', b));
+  const said = play('push', wrong).map((e) => mistake(e, PASS)).filter(Boolean);
+  assert.ok(said.length >= 2);
+  assert.ok(said.every((t) => t.startsWith('左')), said.join());
+  for (const id of Object.keys(MOVES)) {
+    assert.ok(play(id, (b) => keyPose(id, b)).every((e) => mistake(e, PASS) === ''), id);
+    // 每個角度只差 12 度不算錯，不要一直唸
+    assert.ok(play(id, (b) => keyPose(id, b).map((v, i) => (i < 8 ? v + (i % 2 ? 12 : -12) : v))).every((e) => mistake(e, PASS) === ''), id);
+  }
 });

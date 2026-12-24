@@ -105,6 +105,12 @@ export function advice(events) {
   }
   return [...loss.values()].sort((a, b) => b.v - a.v)[0]?.text ?? '';
 }
+// 剛跳完的這一拍要不要馬上糾正：整體不及格，或有一隻手腳明顯做錯
+export function mistake(event, bar) {
+  const { score, limbs } = event.best;
+  const wrong = limbs.some((l) => l && l.score < 0.25 && l.weight >= 0.6);
+  return score < bar || wrong ? advice([event]) : '';
+}
 const side = (i) => (LIMBS[i][0] === 'L' ? '左' : '右');
 function direction(i, out, up) {
   if (isLeg(i)) return { key: `${i}:${out > 0}`, text: out > 0 ? `${side(i)}腳再打開一點` : `${side(i)}腳收回來一點` };

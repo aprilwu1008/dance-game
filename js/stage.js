@@ -33,6 +33,7 @@ export class Stage extends Phaser.Scene {
     this.nextText = text().setOrigin(0, 0.5);
     this.scoreText = text().setOrigin(0, 0);
     this.noteText = text({ color: '#1c1a27' }).setOrigin(0.5);
+    this.fixText = text({ color: '#1c1a27' }).setOrigin(0.5);
     this.popText = text({ align: 'center' }).setOrigin(0.5).setAlpha(0);
     this.color = Phaser.Display.Color.IntegerToColor(this.view.color);
     this.scale.on('resize', () => this.layout());
@@ -166,6 +167,19 @@ export class Stage extends Phaser.Scene {
     if (v.player && (!clip || this.mode !== 'demo')) this.player(g, v.player);
     if (clip && this.mode === 'full') this.guide(g, v.pose);
     if (!clip) set(this.noteText, '');
+    this.fix(g);
+  }
+  // 跳錯時的即時提醒，寫在鏡頭畫面下緣
+  fix(g) {
+    const { fixText: n, me } = this, dpr = window.__dpr, now = performance.now(), f = this.view.fix;
+    set(n, f && now < f.until && !this.menu ? f.text : '');
+    if (!n.text) return;
+    n.setFontSize((this.wide ? 18 : 20) * dpr);
+    const w = n.width + 22 * dpr, h = n.height + 12 * dpr, y = me.y + me.h - 36 * dpr;
+    const x = this.clip && this.mode === 'full' ? (me.x + this.band.x) / 2 : me.x + me.w / 2;
+    g.fillStyle(INK).fillRoundedRect(x - w / 2 - 2 * dpr, y - h / 2 - 2 * dpr, w + 4 * dpr, h + 4 * dpr, h * 0.34);
+    g.fillStyle(CREAM).fillRoundedRect(x - w / 2, y - h / 2, w, h, h * 0.3);
+    n.setPosition(x, y);
   }
 
   // 影片模式的小人
